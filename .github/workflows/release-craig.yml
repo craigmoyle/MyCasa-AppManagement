@@ -1,0 +1,49 @@
+name: Release (craigmoyle fork)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.repository_owner == 'craigmoyle'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.12"
+
+      - name: Check tag matches release/VERSION
+        if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "$(cat release/VERSION)"
+
+      # also generates codegen/ (not committed), which the tests need
+      - name: Build tarball
+        run: release/build.sh
+
+      # pkg/docker needs a Docker daemon and registry access, and fails the same way at the upstream base tag
+      - name: Test
+        run: go test ./cmd/... ./model/... ./route/... ./service/... ./pkg/utils/...
+
+      - name: Upload to GitHub release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "Security rebuild of CasaOS-AppManagement"
+          gh release upload "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.sha256 --clobber
+
+      - name: Keep tarball as workflow artifact (manual runs)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: casaos-app-management
+          path: dist/*

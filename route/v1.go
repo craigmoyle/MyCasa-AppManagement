@@ -9,8 +9,8 @@ import (
 	v1 "github.com/IceWhaleTech/CasaOS-AppManagement/route/v1"
 	"github.com/IceWhaleTech/CasaOS-Common/external"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/jwt"
-	"github.com/labstack/echo/v4"
 	echojwt "github.com/labstack/echo-jwt/v4"
+	"github.com/labstack/echo/v4"
 	echo_middleware "github.com/labstack/echo/v4/middleware"
 )
 
@@ -46,6 +46,8 @@ func InitV1Router() http.Handler {
 		Skipper: func(c echo.Context) bool {
 			return c.RealIP() == "::1" || c.RealIP() == "127.0.0.1"
 		},
+		// keeps the response body the pre-echo-jwt middleware returned ({"message":"Unauthorized"})
+		ErrorHandler: func(c echo.Context, err error) error { return echo.ErrUnauthorized },
 		ParseTokenFunc: func(c echo.Context, token string) (interface{}, error) {
 			valid, claims, err := jwt.Validate(token, func() (*ecdsa.PublicKey, error) { return external.GetPublicKey(config.CommonInfo.RuntimePath) })
 			if err != nil || !valid {
