@@ -11,13 +11,13 @@ permissions:
 jobs:
   release:
     if: github.repository_owner == 'craigmoyle'
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: "1.26.12"
 
@@ -43,7 +43,7 @@ jobs:
 
       - name: Keep tarball as workflow artifact (manual runs)
         if: github.ref_type != 'tag'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: casaos-app-management
           path: dist/*
