@@ -136,6 +136,16 @@ func localDigests(named reference.Named, repoDigests []string) []string {
 	return out
 }
 
+// DigestFromID builds the RepoDigests entry for a container whose image can no longer be inspected by ID. With the
+// containerd image store an image whose tag moved to a newer build is not kept, but its ID is its manifest digest.
+func DigestFromID(image, imageID string) []string {
+	named, err := reference.ParseNormalizedNamed(image)
+	if err != nil || !strings.HasPrefix(imageID, "sha256:") {
+		return nil
+	}
+	return []string{reference.TrimNamed(named).String() + "@" + imageID}
+}
+
 func (c *checker) digest(ctx context.Context, ref Ref) (string, error) {
 	key := ref.String()
 	if r, ok := c.digests[key]; ok {

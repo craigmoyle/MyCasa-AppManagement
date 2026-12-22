@@ -103,7 +103,11 @@ func dockerInventory(ctx context.Context) ([]imageupdate.AppInput, error) {
 			}
 			digests, note := repoDigests(ref)
 			if best != nil && note != "" {
-				digests, note = repoDigests(svc.Image)
+				if digests = imageupdate.DigestFromID(svc.Image, best.ImageID); len(digests) > 0 {
+					note = ""
+				} else {
+					digests, note = repoDigests(svc.Image)
+				}
 			}
 			in.Services = append(in.Services, imageupdate.ServiceInput{Service: svc.Name, Image: svc.Image, RepoDigests: digests, LocalNote: note})
 		}
@@ -125,6 +129,11 @@ func dockerInventory(ctx context.Context) ([]imageupdate.AppInput, error) {
 		}
 
 		digests, note := repoDigests(c.ImageID)
+		if note != "" {
+			if d := imageupdate.DigestFromID(info.Config.Image, c.ImageID); len(d) > 0 {
+				digests, note = d, ""
+			}
+		}
 		title := name
 		if c.Labels["casaos"] == "casaos" && c.Labels["name"] != "" {
 			title = c.Labels["name"]

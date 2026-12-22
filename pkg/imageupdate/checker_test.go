@@ -207,3 +207,17 @@ func TestNonLoopbackNeverUsesPlainHTTP(t *testing.T) {
 	}
 	_ = r
 }
+
+func TestDigestFromID(t *testing.T) {
+	_, named, err := parseRef("localhost:5000/e2e/app1:latest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := localDigests(named, DigestFromID("localhost:5000/e2e/app1:latest", d1))
+	if len(got) != 1 || got[0] != d1 {
+		t.Fatalf("%v", got)
+	}
+	if len(DigestFromID("nginx:1.27", "7c3f")) != 0 {
+		t.Fatal("an image ID without sha256: prefix must not become a digest")
+	}
+}
