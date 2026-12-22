@@ -55,6 +55,18 @@ func PullImage(ctx context.Context, imageName string, handleOut func(io.ReadClos
 	return nil
 }
 
+// ImageExists tells whether the image is already on this host.
+func ImageExists(ctx context.Context, imageName string) bool {
+	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	if err != nil {
+		return false
+	}
+	defer cli.Close()
+
+	_, _, err = cli.ImageInspectWithRaw(ctx, imageName)
+	return err == nil
+}
+
 func HasNewImage(ctx context.Context, imageName string, currentImageID string) (bool, string, error) {
 	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
 	if err != nil {

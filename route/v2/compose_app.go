@@ -186,7 +186,7 @@ func (a *AppManagement) ApplyComposeAppSettings(ctx echo.Context, id codegen.Com
 	}
 
 	_ = newComposeApp.SetUncontrolled(uncontrolled)
-	buf, err = service.GenerateYAMLFromComposeApp(*newComposeApp)
+	buf, err = service.GenerateYAMLFromSettings(*newComposeApp)
 	if err != nil {
 		message := err.Error()
 		return ctx.JSON(http.StatusInternalServerError, codegen.ResponseInternalServerError{

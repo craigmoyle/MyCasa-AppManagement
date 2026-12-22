@@ -218,7 +218,7 @@ func (a *ComposeApp) Update(ctx context.Context, tags map[string]string) error {
 	// the code is need by stable diffusion.
 	removeRuntime(a)
 
-	newComposeYAML, err := yaml.Marshal(a)
+	newComposeYAML, err := GenerateYAMLFromComposeApp(*a)
 	if err != nil {
 		return err
 	}
@@ -242,8 +242,8 @@ func (a *ComposeApp) Update(ctx context.Context, tags map[string]string) error {
 
 		defer MyService.AppStoreManagement().FinishUpgrade(a.Name)
 
-		if err := a.PullAndApply(ctx, newComposeYAML); err != nil {
-			go PublishEventWrapper(ctx, common.EventTypeAppUpdateError, map[string]string{
+		if err := a.PullAndApply(ctx, newComposeYAML, true); err != nil {
+			PublishEventWrapper(ctx, common.EventTypeAppUpdateError, map[string]string{
 				common.PropertyTypeMessage.Name: err.Error(),
 			})
 
@@ -325,11 +325,17 @@ func (a *ComposeApp) Containers(ctx context.Context) (map[string][]api.Container
 	}), nil
 }
 
-func (a *ComposeApp) Pull(ctx context.Context) error {
+// Pull pulls the image of every service. A failed pull is returned when mustPull (an explicit update) or when there is no
+// local image to run instead (locally built image, registry offline or rate limiting); otherwise it is only reported.
+func (a *ComposeApp) Pull(ctx context.Context, mustPull bool) error {
 	// pull
 	serviceNum := len(a.Services)
 
 	for i, app := range a.Services {
+		if app.Image == "" {
+			continue
+		}
+
 		if err := func() error {
 			go PublishEventWrapper(ctx, common.EventTypeImagePullBegin, map[string]string{
 				common.PropertyTypeImageName.Name: app.Image,
@@ -339,13 +345,23 @@ func (a *ComposeApp) Pull(ctx context.Context) error {
 				common.PropertyTypeImageName.Name: app.Image,
 			})
 
-			if err := docker.PullImage(ctx, app.Image, func(out io.ReadCloser) {
-				pullImageProgress(ctx, out, "INSTALL", serviceNum, i+1)
-			}); err != nil {
+			var streamErr error
+			err := pullImage(ctx, app.Image, func(out io.ReadCloser) {
+				streamErr = pullImageProgress(ctx, out, "INSTALL", serviceNum, i+1)
+			})
+			if err == nil {
+				err = streamErr
+			}
+			if err != nil {
 				go PublishEventWrapper(ctx, common.EventTypeImagePullError, map[string]string{
 					common.PropertyTypeImageName.Name: app.Image,
 					common.PropertyTypeMessage.Name:   err.Error(),
 				})
+
+				if mustPull || !imageExists(ctx, app.Image) {
+					return fmt.Errorf("failed to pull image %s: %w", app.Image, err)
+				}
+				logger.Error("failed to pull image, using the local one", zap.Error(err), zap.String("image", app.Image))
 			}
 
 			return nil
@@ -424,7 +440,7 @@ func (a *ComposeApp) UpWithCheckRequire(ctx context.Context, service api.Service
 	return nil
 }
 
-func (a *ComposeApp) PullAndApply(ctx context.Context, newComposeYAML []byte) error {
+func (a *ComposeApp) PullAndApply(ctx context.Context, newComposeYAML []byte, mustPull bool) error {
 	// backup current compose file
 	currentComposeFile := a.ComposeFiles[0]
 
@@ -434,26 +450,35 @@ func (a *ComposeApp) PullAndApply(ctx context.Context, newComposeYAML []byte) er
 	}
 
 	// start compose app
-	service, dockerClient, err := apiService()
+	service, dockerClient, err := newAPIService()
 	if err != nil {
 		return err
 	}
 	defer dockerClient.Close()
 
-	success := false
+	success, upAttempted := false, false
 
 	defer func() {
-		if !success {
-			if err := file.CopySingleFile(backupComposeFile, currentComposeFile, ""); err != nil {
-				logger.Error("failed to restore original compose file", zap.Error(err), zap.String("src", backupComposeFile), zap.String("dst", currentComposeFile))
-				return
-			}
+		if success {
+			return
+		}
 
-			if err := a.Up(ctx, service); err != nil {
-				logger.Error("failed to start original compose app", zap.Error(err), zap.String("name", a.Name))
-				return
-			}
+		if err := file.CopySingleFile(backupComposeFile, currentComposeFile, ""); err != nil {
+			logger.Error("failed to restore original compose file", zap.Error(err), zap.String("src", backupComposeFile), zap.String("dst", currentComposeFile))
+			return
+		}
 
+		if !upAttempted {
+			return // the containers were not touched
+		}
+
+		// reload: Update() changes the images of `a` before applying, so `a` is no longer the old app
+		oldComposeApp, err := LoadComposeAppFromConfigFile(a.Name, currentComposeFile)
+		if err == nil {
+			err = oldComposeApp.UpWithCheckRequire(ctx, service)
+		}
+		if err != nil {
+			logger.Error("failed to start original compose app", zap.Error(err), zap.String("name", a.Name))
 		}
 	}()
 
@@ -467,7 +492,7 @@ func (a *ComposeApp) PullAndApply(ctx context.Context, newComposeYAML []byte) er
 		return err
 	}
 
-	if err := newComposeApp.Pull(ctx); err != nil {
+	if err := newComposeApp.Pull(ctx, mustPull); err != nil {
 		return err
 	}
 
@@ -475,11 +500,14 @@ func (a *ComposeApp) PullAndApply(ctx context.Context, newComposeYAML []byte) er
 
 	defer PublishEventWrapper(ctx, common.EventTypeContainerStartEnd, nil)
 
-	err = newComposeApp.UpWithCheckRequire(ctx, service)
+	upAttempted = true
+	if err := newComposeApp.UpWithCheckRequire(ctx, service); err != nil {
+		return err
+	}
 
 	success = true
 
-	return err
+	return nil
 }
 
 func (a *ComposeApp) Create(ctx context.Context, options api.CreateOptions, service api.Service) error {
@@ -495,7 +523,7 @@ func (a *ComposeApp) PullAndInstall(ctx context.Context) error {
 	defer dockerClient.Close()
 
 	// pull
-	if err := a.Pull(ctx); err != nil {
+	if err := a.Pull(ctx, false); err != nil {
 		return err
 	}
 
@@ -668,8 +696,8 @@ func (a *ComposeApp) Apply(ctx context.Context, newComposeYAML []byte) error {
 
 		defer PublishEventWrapper(ctx, common.EventTypeAppApplyChangesEnd, nil)
 
-		if err := a.PullAndApply(ctx, newComposeYAML); err != nil {
-			go PublishEventWrapper(ctx, common.EventTypeAppApplyChangesError, map[string]string{
+		if err := a.PullAndApply(ctx, newComposeYAML, false); err != nil {
+			PublishEventWrapper(ctx, common.EventTypeAppApplyChangesError, map[string]string{
 				common.PropertyTypeMessage.Name: err.Error(),
 			})
 
@@ -924,6 +952,13 @@ func LoadComposeAppFromConfigFile(appID string, configFile string) (*ComposeApp,
 
 	return (*ComposeApp)(project), err
 }
+
+// replaced in tests: no Docker daemon there
+var (
+	newAPIService = apiService
+	pullImage     = docker.PullImage
+	imageExists   = docker.ImageExists
+)
 
 var gpuCache *([]external.GPUInfo) = nil
 
