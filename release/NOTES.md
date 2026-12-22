@@ -2,7 +2,7 @@
 
 Known issues, limits and design notes for the fork. Newest release first.
 
-# Unreleased: the request log no longer carries `?token=`
+# v1.3.6: the request log no longer carries `?token=`
 
 ## What was wrong (reproduced on a v1.3.5 replica)
 `route/v1.go:41` and `route/v2.go:69` installed `echo_middleware.Logger()`, which logs `${uri}`, the whole request URI. The UI opens the

@@ -6,10 +6,11 @@ App management service manages the CasaOS app lifecycle: installing, running, up
 
 ## Version
 
-v1.3.5, based on upstream tag `v0.4.10-alpha2` (reports 0.4.5 upstream; this build reports 1.3.5). Release: [v1.3.5](https://github.com/craigmoyle/MyCasa-AppManagement/releases/tag/v1.3.5); asset `linux-amd64-casaos-app-management-v1.3.5.tar.gz` (with a `.sha256` file next to it). Earlier releases: v1.3.4 (image update awareness), v1.3.3 (the dependency uplift on its own).
+v1.3.6, based on upstream tag `v0.4.10-alpha2` (reports 0.4.5 upstream; this build reports 1.3.6). Release: [v1.3.6](https://github.com/craigmoyle/MyCasa-AppManagement/releases/tag/v1.3.6); asset `linux-amd64-casaos-app-management-v1.3.6.tar.gz` (with a `.sha256` file next to it). Earlier releases: v1.3.5 (check-then-update never downgrades), v1.3.4 (image update awareness), v1.3.3 (the dependency uplift on its own).
 
 ## What MyCasa changed
 
+- **Request log (v1.3.6).** The request log no longer records the URL query, so the login token of the container terminal WebSocket (`?token=`) is not written to the journal; anything secret-looking left in a log line is redacted. Details in `release/NOTES.md`.
 - **Image update awareness.** A background checker finds out, without pulling, whether a newer image exists for every app (store, custom, standalone containers): same tag with a new build, or a newer version tag. `GET /v2/app_management/compose/updates`, `POST /v2/app_management/compose/updates/check`, the message bus event `app-management:app:image-update-available`, and optional ntfy or JSON webhook. Settings under `[app]` in `/etc/casaos/app-management.conf`: `UpdateCheckEnabled`, `UpdateCheckInterval` (12h), `UpdateNotifyWebhook`, `UpdateNotifyFormat`. It only talks to the registries your apps already use.
 - **Custom app update.** `PATCH /v2/app_management/compose/{id}` now updates custom and non-store apps by pulling the flagged services and recreating only those containers. Pinned tags are never rewritten.
 - Dependencies raised, Go 1.26.12. govulncheck: 70 reachable findings before, 17 after (module level 132 to 26). What is left sits in the Docker and compose library stack, which cannot be raised without porting to compose-go v2.
