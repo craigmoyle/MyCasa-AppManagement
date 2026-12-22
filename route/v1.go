@@ -38,7 +38,7 @@ func InitV1Router() http.Handler {
 
 	e.Use(echo_middleware.Gzip())
 	e.Use(echo_middleware.Recover())
-	e.Use(echo_middleware.Logger())
+	e.Use(requestLogger(logOutput))
 
 	v1Group := e.Group("/v1")
 
