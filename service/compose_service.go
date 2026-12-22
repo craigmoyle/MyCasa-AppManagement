@@ -105,6 +105,8 @@ func (s *ComposeService) Install(ctx context.Context, composeApp *ComposeApp) er
 			})
 
 			logger.Error("failed to install compose app", zap.Error(err), zap.String("name", composeApp.Name))
+		} else {
+			RecheckImageUpdates(composeApp.Name)
 		}
 	}(ctx)
 
@@ -131,6 +133,8 @@ func (s *ComposeService) Uninstall(ctx context.Context, composeApp *ComposeApp, 
 			})
 
 			logger.Error("failed to uninstall compose app", zap.Error(err), zap.String("name", composeApp.Name))
+		} else {
+			RecheckImageUpdates(composeApp.Name) // drops the app from the update list
 		}
 	}(ctx)
 

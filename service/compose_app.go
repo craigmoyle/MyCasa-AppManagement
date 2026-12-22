@@ -251,6 +251,8 @@ func (a *ComposeApp) Update(ctx context.Context) error {
 			})
 
 			logger.Error("failed to update compose app", zap.Error(err), zap.String("name", a.Name))
+		} else {
+			RecheckImageUpdates(a.Name) // the update flow finished: refresh the update status of this app
 		}
 	}(ctx)
 
@@ -675,6 +677,8 @@ func (a *ComposeApp) Apply(ctx context.Context, newComposeYAML []byte) error {
 			})
 
 			logger.Error("failed to apply changes to compose app", zap.Error(err), zap.String("name", a.Name))
+		} else {
+			RecheckImageUpdates(a.Name) // the image may have changed
 		}
 	}(ctx)
 

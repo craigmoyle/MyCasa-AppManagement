@@ -1,3 +1,71 @@
+# Release notes: CasaOS-AppManagement v1.3.4: image update awareness
+
+Adds a background checker that tells you when a newer Docker image exists for the apps you run. It only looks
+(anonymous registry requests); it never pulls, recreates or edits anything.
+
+- `GET  /v2/app_management/compose/updates`: cached result of the last run (no registry traffic).
+- `POST /v2/app_management/compose/updates/check`: starts a run (202). Optional body `{"app_id":"name"}` re-checks one app.
+  Idempotent while a full run is in progress. Both routes sit behind the normal JWT middleware.
+- Message bus event `app-management:app:image-update-available` (properties `app:name`, `app:title`, `image:name`,
+  `image:current`, `image:latest`, `image:kind`). Sent once per (app, image, latest digest-or-tag); what was announced is persisted.
+- Config (`[app]` in `/etc/casaos/app-management.conf`, all optional, see the sample): `UpdateCheckEnabled = true`,
+  `UpdateCheckInterval = 12h` (minimum 1h), `UpdateNotifyWebhook =` (empty = off), `UpdateNotifyFormat = ntfy|json`.
+  The webhook URL is only read from the file; only its host is ever logged (ntfy topics are secrets).
+- State: `/var/lib/casaos/app-management/image-updates.json` (0600, written atomically). Delete it to forget results and
+  notifications (everything pending is announced again at the next run).
+- Schedule: first run about 2 minutes after start (random +0-30 s), then every interval, never overlapping. A re-check of one
+  app runs after it is installed, updated (`PATCH /compose/{id}`), has its settings applied, or is uninstalled.
+  SIGTERM/SIGINT stops the scheduler (waits up to 5 s for the state file) and exits.
+
+## What is checked
+Every compose app `ComposeService.List` returns (store, custom, `is_uncontrolled`) with ALL its services that have an `image:`,
+plus standalone containers (the ones the app grid shows as apps: no `com.docker.compose.project` label), `app_id` = container name.
+
+- Local digest: the RepoDigests entry (same repository) of the image the app's container ACTUALLY runs (container image ID);
+  with no container (never started) the local image by name.
+- `update_available` (kind `digest`): registry digest for the same tag != the local digest. The registry is asked with
+  `HEAD /v2/<repo>/manifests/<tag>` and an Accept covering OCI index, manifest list, OCI manifest and Docker v2 manifest, so
+  multi-arch tags return the INDEX digest, which is what RepoDigests holds after a pull (no per-platform false positives).
+  If HEAD gives no digest header or 405, it falls back to GET and hashes the body.
+- `newer_tag_available` (kind `tag`): only when the digest check says up to date AND the tag parses as a version
+  (`v?MAJOR[.MINOR[.PATCH[.BUILD]]]` + optional label suffix such as `-alpine`, `-ls289`, `ubu2604-ls53`). Tags come from
+  `/v2/<repo>/tags/list?n=1000` (Link pagination, max 20 pages). Only tags of the same shape are compared: same `v`
+  prefix, same number of numeric components, same suffix pattern with digit runs masked (`16.2-alpine` only sees
+  `*-alpine`, never `16.4`; `5.12.0-ls289` sees `-ls#`). The highest strictly greater one wins. Numeric components compare
+  first, then the numbers inside the suffix (`ls289` -> `ls290`). Prerelease-looking suffixes (alpha, beta, rc, pre, dev,
+  nightly, snapshot, canary, edge, ...) are ignored unless the current tag is one. `latest`, `stable`, `main`, hashes,
+  `sha-...`: never compared by version, digest only.
+- A digest update on a pinned tag wins over a newer tag for the same service (it is what "Check then update" fixes).
+
+## Registries
+Docker Hub (`registry-1.docker.io`, `library/` for official images), ghcr.io, lscr.io (redirect to ghcr, followed by hand so
+the token for the new host is used), quay.io, gcr/k8s style, and any registry that answers the standard
+`Www-Authenticate: Bearer realm=...,service=...,scope=...` challenge to an anonymous request. HTTP(S)_PROXY is honoured;
+every request has a 20 s timeout; one run is capped at 20 minutes. Requests to one registry are sequential with a 250 ms
+pause; 429/503 honour `Retry-After` (capped at 30 s) with up to 3 retries, then the registry is skipped for the rest of the run.
+TLS verification is ON. The old `pkg/docker/digest.go` (still used by the existing "is update available" paths and v1 pulls)
+still has `InsecureSkipVerify: true`; it was left alone on purpose (existing behaviour), the new checker does not use it.
+Plain HTTP is used ONLY for loopback registries (`localhost`, `127.0.0.0/8`, `::1`; https first, http as fallback), like Docker's own
+default insecure-registry rule. Any other plain-HTTP or self-signed registry is `error` (not supported).
+
+## Failure modes (what you will see)
+| Situation | Result |
+|---|---|
+| private registry / anonymous token refused / `Basic` challenge / 403 | `unknown`, message `registry requires login` (credentials are not supported) |
+| image or tag not in the registry (locally built, deleted, Hub private repo answers 401/404) | `unknown`, `image not found in registry ...` |
+| local image has no RepoDigests (built locally, loaded from tar, pulled by id, `@sha256` pinned) | `unknown` with a message |
+| network error, timeout, 5xx, rate limit (429) that survives the retries | `error` with the reason |
+| tag list fails or has more than 20 pages | digest verdict kept; `message` says the newer-tag check was skipped |
+| run budget (20 min) exhausted | remaining services `error` |
+| digest changed because the maintainer rebuilt the index (new attestation/arch) though your platform layers did not | reported as `update_available` (index-level compare). The pull is then a no-op |
+| tag shape heuristics | will miss odd schemes (calendar tags mixed with semver in one repo, renamed variants) and cannot know about breaking major jumps: `16.2` reports `16.4`, and `17` if the repo has a `17` of the same shape |
+| container created from a moved tag (old image now untagged) | RepoDigests may be empty there: `unknown` until the app is updated |
+| an app literally named `updates` | its `GET /compose/updates` is shadowed by the new route (`/compose/{id}` still works for others) |
+| `UpdateCheckEnabled = false` | no schedule, no network; POST check answers 202 `update check is disabled`; GET still returns the last stored results |
+
+Docker Hub anonymous limits: HEAD manifest requests do not count as pulls; `tags/list` is rate limited (~1500/min seen). Many
+apps with different repositories cost 2-3 requests per repository per run.
+
 # Release notes: CasaOS-AppManagement v1.3.3 (security rebuild of v0.4.10-alpha2)
 
 Base: upstream tag `v0.4.10-alpha2` (what the CasaOS installer ships). Built with Go 1.26.12, amd64 only.

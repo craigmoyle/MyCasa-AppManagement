@@ -8,6 +8,16 @@ LogFileExt = log
 AppStorePath = /var/lib/casaos/appstore
 AppsPath = /var/lib/casaos/apps
 
+# Image update awareness: look up (HEAD manifest / tag list, anonymous) whether newer images exist for the deployed apps.
+# Nothing is pulled or updated automatically. Results: GET /v2/app_management/compose/updates
+# UpdateCheckEnabled = true
+# first check ~2 minutes after start, then every UpdateCheckInterval (minimum 1h)
+# UpdateCheckInterval = 12h
+# Optional notification when a NEW update appears. Only read from this file (never settable through the API).
+# ntfy: POST text body with Title/Tags headers (e.g. https://ntfy.sh/<secret-topic>), json: JSON POST. Empty = off.
+# UpdateNotifyWebhook =
+# UpdateNotifyFormat = ntfy
+
 [server]
 appstore = https://casaos.app/store/main.zip
 appstore = https://github.com/bigbeartechworld/big-bear-casaos/archive/refs/heads/master.zip
