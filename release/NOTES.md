@@ -2,6 +2,50 @@
 
 Known issues, limits and design notes for the fork. Newest release first.
 
+# v1.3.5: "Check then update" never downgrades
+
+## What was wrong (reproduced on a replica with a local registry, v1.3.4 build)
+`PATCH /v2/app_management/compose/{id}` (the UI's "Check then update", which sends no `force`) on a store app that is
+still "controlled" rewrote the image of every service with the store compose's image, unless the store image ended in
+`latest`. A local tag different from the store's was reset to the store's pin: with the app on `app:1.2.0` and the store
+pinning `app:1.0.0` the container went back to 1.0.0 and the compose file was rewritten (image, `$PUID`/`$TZ`/`$AppID`
+baked in, `.bak` written). `IsUpdateAvailable` was `localTag != storeTag`, so a newer local tag also showed as "update available".
+
+Which apps are exposed: saving Settings marks the app `is_uncontrolled` when its MAIN service tag differs from the store's,
+and v1.3.4 treats those as custom apps (no downgrade; verified). A store app is still exposed when that flag is false while
+a tag differs: the store lookup failed or the app was missing from the catalog at save time, a bumped tag on a non-main
+service, or a compose file edited by hand.
+
+## What it does now
+- A store app is updated through the store flow (store image written to the compose file, pull, apply) only for services
+  whose store tag is STRICTLY newer than the local one: same repository, same tag shape (`pkg/imageupdate.CompareImageTags`,
+  the version rules of the newer-tag check below), no prerelease, no `latest`, no `@sha256` pin.
+- Everything else follows the custom flow: services the image checker flagged (`update_available`, kind digest) are pulled and
+  only their containers recreated; compose file, volumes, env untouched. A newer tag in the registry (kind tag) is explained
+  in the message. If the local tag is newer than the store's, the answer says so
+  (`compose app is up to date. ... is newer than the store's ...: left as it is.`).
+- `force=true` pulls every image service (like for custom apps) and applies store tags that are strictly newer. It never
+  overwrites a tag that is not older. To go back to a tag, edit it in Settings.
+- `IsUpdateAvailable` (the `update_available` flag of the app list) uses the same rule (store tag strictly newer, any service).
+  `latest` main tags still use the digest check.
+- The route no longer asks the 1 h cached `IsUpdateAvailable` before a store update (a stale `false` could swallow a click).
+- An app that is in two configured stores resolved to a random store on every call (Go map order), so the same click could
+  compare against different pins or fail `ErrComposeAppNotMatch`. `ComposeApp` and `Catalog` now use the config order, first
+  store wins.
+
+## What the UI shows (not changed here, MyCasa-UI)
+- `PATCH` answers 200 right away; the real work is async. Success and failure both end in `app:update-end`; the failure
+  additionally sends `app:update-error` with `message` (this build already sent it).
+- UI `AppSection.vue` `app:update-error` handler reads `this.item.id` (no `item` there: TypeError, swallowed) and
+  `Properties['error']` (the event has `message`), so a failed update shows nothing. `CoreService.vue` has no handler.
+- UI `AppCard.vue` `app:update-end` shows "{name} is the latest version!" whenever `docker:image:updated` is not `'true'`.
+  The compose update path never sets that property (only the v1 container update does), so EVERY compose update, successful
+  or failed, ends with that toast and the app list is not reloaded.
+- `ComposeApp.Pull` (store flow) swallows pull errors (publishes `docker:image:pull-error` and continues); `PullAndApply`
+  sets `success = true` before looking at the `Up` error, so a failed `Up` does not restore the old compose file.
+  Not changed: Settings save shares that code, and a failed save keeping the edit is what you may rely on.
+
+
 # v1.3.4: image update awareness
 
 Adds a background checker that tells you when a newer Docker image exists for the apps you run. It only looks
@@ -22,8 +66,8 @@ Adds a background checker that tells you when a newer Docker image exists for th
   SIGTERM/SIGINT stops the scheduler (waits up to 5 s for the state file) and exits.
 
 ## Updating custom / non-store apps (`PATCH /v2/app_management/compose/{id}`)
-Store apps (installed from a store, not `is_uncontrolled`, still present in the store) keep the old flow: store images are
-written to the compose file, pulled and applied. Everything else (custom apps, `is_uncontrolled`, plain `docker compose up`
+Store apps (installed from a store, not `is_uncontrolled`, still present in the store) use the store flow when the store tag is
+strictly newer (v1.3.5: before, store images were always written to the compose file, pulled and applied). Everything else (custom apps, `is_uncontrolled`, plain `docker compose up`
 projects that `ComposeService.List` returns) is a *custom* app and now updates too, using the checker's last result:
 
 - services flagged `update_available` (kind `digest`) are pulled and the project is brought up with

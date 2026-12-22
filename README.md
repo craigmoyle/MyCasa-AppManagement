@@ -6,7 +6,7 @@ App management service manages the CasaOS app lifecycle: installing, running, up
 
 ## Version
 
-v1.3.4, based on upstream tag `v0.4.10-alpha2` (reports 0.4.5 upstream; this build reports 1.3.4). Release: [v1.3.4](https://github.com/craigmoyle/MyCasa-AppManagement/releases/tag/v1.3.4); asset `linux-amd64-casaos-app-management-v1.3.4.tar.gz` (with a `.sha256` file next to it). The previous release, v1.3.3, is the dependency uplift on its own.
+v1.3.5, based on upstream tag `v0.4.10-alpha2` (reports 0.4.5 upstream; this build reports 1.3.5). Release: [v1.3.5](https://github.com/craigmoyle/MyCasa-AppManagement/releases/tag/v1.3.5); asset `linux-amd64-casaos-app-management-v1.3.5.tar.gz` (with a `.sha256` file next to it). Earlier releases: v1.3.4 (image update awareness), v1.3.3 (the dependency uplift on its own).
 
 ## What MyCasa changed
 
