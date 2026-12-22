@@ -4,7 +4,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/IceWhaleTech/CasaOS-Common/utils"
 	"gopkg.in/yaml.v3"
 )
 
@@ -30,15 +29,69 @@ func Standardize(text string) string {
 	return result
 }
 
+// GenerateYAMLFromComposeApp renders a LOADED compose app (every value literal) as a compose file: `$` is written `$$`.
 func GenerateYAMLFromComposeApp(compose ComposeApp) ([]byte, error) {
-	// to duplicate Specify Chars
-	for _, service := range compose.Services {
-		// it should duplicate all values that contains $. But for now, we only duplicate the env values
-		for key, value := range service.Environment {
-			if strings.ContainsAny(*value, "$") {
-				service.Environment[key] = utils.Ptr(strings.Replace(*value, "$", "$$", -1))
+	return marshalCompose(compose, func(_ bool, value string) string {
+		return strings.ReplaceAll(value, "$", "$$")
+	})
+}
+
+var anyDollar = regexp.MustCompile(`\$\$|\$`)
+
+// GenerateYAMLFromSettings renders the compose file sent by the Settings page (parsed without interpolation).
+// `$$` is already escaped and stays; a lone `$` is literal. Outside `environment`, CasaOS variables ($AppID, $PUID...)
+// keep interpolating. Applying it twice changes nothing, so values cannot grow from one save to the next.
+func GenerateYAMLFromSettings(compose ComposeApp) ([]byte, error) {
+	names := "AppID"
+	for name := range baseInterpolationMap() {
+		names += "|" + name
+	}
+	storeDollar := regexp.MustCompile(`\$\$|\$\{(?:` + names + `)\}|\$(?:` + names + `)\b|\$`)
+
+	return marshalCompose(compose, func(isEnv bool, value string) string {
+		re := storeDollar
+		if isEnv {
+			re = anyDollar
+		}
+		return re.ReplaceAllStringFunc(value, func(match string) string {
+			if match == "$" {
+				return "$$"
+			}
+			return match
+		})
+	})
+}
+
+// marshalCompose is yaml.Marshal with escape applied to every string value (compose interpolates them all).
+func marshalCompose(compose ComposeApp, escape func(isEnv bool, value string) string) ([]byte, error) {
+	var doc yaml.Node
+	if err := doc.Encode(compose); err != nil {
+		return nil, err
+	}
+
+	var walk func(node *yaml.Node, isEnv bool)
+	walk = func(node *yaml.Node, isEnv bool) {
+		switch node.Kind {
+		case yaml.MappingNode:
+			for i := 1; i < len(node.Content); i += 2 {
+				walk(node.Content[i], isEnv || node.Content[i-1].Value == "environment")
+			}
+		case yaml.SequenceNode:
+			for _, child := range node.Content {
+				walk(child, isEnv)
+			}
+		case yaml.ScalarNode:
+			if node.Tag != "!!str" {
+				return
+			}
+			node.Value = escape(isEnv, node.Value)
+			// yaml.v3 leaves some strings plain that the browser reads as numbers (big hex)
+			if node.Style == 0 && node.Value != "" && strings.ContainsRune("0123456789+-.", rune(node.Value[0])) {
+				node.Style = yaml.DoubleQuotedStyle
 			}
 		}
 	}
-	return yaml.Marshal(compose)
+	walk(&doc, false)
+
+	return yaml.Marshal(&doc)
 }

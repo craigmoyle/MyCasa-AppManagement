@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -194,13 +195,13 @@ func (t *Throttler) ThrottleFunc(f func()) {
 	}
 }
 
-func pullImageProgress(ctx context.Context, out io.ReadCloser, notificationType string, totalImageNum int, currentImage int) {
+// the returned error is a failure the daemon reported inside the progress stream
+func pullImageProgress(ctx context.Context, out io.ReadCloser, notificationType string, totalImageNum int, currentImage int) error {
 	layerNum := 0
 	completedLayerNum := 0
 	decoder := json.NewDecoder(out)
 	if decoder == nil {
-		logger.Error("failed to create json decoder")
-		return
+		return errors.New("failed to create json decoder")
 	}
 
 	throttler := NewThrottler(500 * time.Millisecond)
@@ -209,7 +210,11 @@ func pullImageProgress(ctx context.Context, out io.ReadCloser, notificationType 
 		var message jsonmessage.JSONMessage
 		if err := decoder.Decode(&message); err != nil {
 			logger.Error("failed to decode json message", zap.Error(err))
-			continue
+			return err
+		}
+
+		if message.Error != nil {
+			return message.Error
 		}
 
 		switch message.Status {
@@ -245,4 +250,6 @@ func pullImageProgress(ctx context.Context, out io.ReadCloser, notificationType 
 			}(int(progress))
 		})
 	}
+
+	return nil
 }

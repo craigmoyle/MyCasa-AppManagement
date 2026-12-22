@@ -8,7 +8,6 @@ import (
 
 	"github.com/IceWhaleTech/CasaOS-AppManagement/codegen"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/common"
-	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/docker"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/imageupdate"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
 	"github.com/compose-spec/compose-go/types"
@@ -221,9 +220,14 @@ func (a *ComposeApp) pullAndRecreate(ctx context.Context, services []string) err
 				common.PropertyTypeImageName.Name: app.Image,
 			})
 
-			if err := docker.PullImage(ctx, app.Image, func(out io.ReadCloser) {
-				pullImageProgress(ctx, out, "UPDATE", len(services), i+1)
-			}); err != nil {
+			var streamErr error
+			err := pullImage(ctx, app.Image, func(out io.ReadCloser) {
+				streamErr = pullImageProgress(ctx, out, "UPDATE", len(services), i+1)
+			})
+			if err == nil {
+				err = streamErr
+			}
+			if err != nil {
 				go PublishEventWrapper(ctx, common.EventTypeImagePullError, map[string]string{
 					common.PropertyTypeImageName.Name: app.Image,
 					common.PropertyTypeMessage.Name:   err.Error(),

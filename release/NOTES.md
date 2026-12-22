@@ -2,6 +2,52 @@
 
 Known issues, limits and design notes for the fork. Newest release first.
 
+# Unreleased: Settings save keeps values; a failed save or update is reported and undone
+
+## What was wrong (reproduced on a v0.4.24 release-set replica, AppManagement v1.3.6)
+- `$` doubled on every Settings save (`$VALUE` -> `$$$$VALUE` in the file after two, `$$VALUE` in the container). The Settings
+  YAML escapes `$` in `environment`, and the save escaped it again.
+- `$` written as `$$` outside `environment` (command, labels, healthcheck, `x-casaos`) was saved unescaped and then eaten:
+  `echo $$HOME` -> `echo `.
+- A `KEY` with no value panicked the Settings GET (502): the app's settings could not be opened.
+- A long hex value was written unquoted, the browser read it as a number and the form stayed blank (MyCasa-UI notes).
+- "Check then update" of a store app wrote the file without escaping: `pa$$word` became `pa`, in the running container too.
+- A failed image pull was swallowed (the store update rewrote the compose file to a tag it could not pull), and a failed
+  `up` left the new, broken compose file and no running container.
+
+## What it does now
+- The Settings YAML and the update write escape every string value. The save keeps `$$`, treats a lone `$` as literal, and,
+  outside `environment`, still interpolates `$AppID`, `$PUID`, `$PGID`, `$TZ`, `$DefaultUserName`, `$DefaultPassword`.
+  Saving twice writes the same file.
+- Update (store and custom apps): any image that cannot be pulled fails the update; compose file and containers stay.
+- Settings save and install: a failed pull is only reported when the image is already on the host (locally built, registry
+  offline, rate limited); with no local image it fails.
+- A failed `up` restores the previous compose file, brings the previous containers up and ends in `app:apply-changes-error`
+  / `app:update-error`. Errors reported inside the pull progress stream (rate limit, network) now count as failures.
+
+## Behaviour changes
+- The Settings YAML shows `$$` for a literal `$` in every field (before: only `environment`), so it is a valid compose file.
+  API clients that send their own YAML: `$$` is one `$` (before, in `environment`, it stayed two).
+- Some strings are now quoted in written files (`"-c"`, `"127.0.0.1"`). Same values.
+- A store update now fails if any service of the app cannot be pulled, also one whose tag does not change.
+
+## Files that are already damaged (nothing is rewritten automatically)
+`sudo grep -nE '\$\$\$\$|:undefined' /var/lib/casaos/apps/*/docker-compose.yml`
+- `$$$$` means two literal `$`. It may be on purpose. If you meant one, open Settings, remove the extra `$` in the value
+  shown, and Save.
+- A device `...:undefined`: clear the container field of that device and Save.
+- Not detectable by search: lost `$`, removed `"`, text cut after `=`, a lost `:r` on a device, and `volumes`/`ports`
+  dropped by saving a blank form. Compare with `docker-compose.yml.bak` next to the file (only the previous version) or
+  your original.
+
+## Limits
+- Install still loses `$` (reproduced: Custom Install `pa$word` -> `pa`, `pa$$word` -> `pa$word`). Edit it in Settings
+  afterwards. Not changed here.
+- Compose counts a restarting container as started, so a command that exits at once (with `restart: unless-stopped`) is not
+  a failed `up`.
+- Restoring uses the images as they are on the host: if the failed save pulled a newer image for the same tag, the restored
+  containers run that one.
+
 # v1.3.6: the request log no longer carries `?token=`
 
 ## What was wrong (reproduced on a v1.3.5 replica)
