@@ -416,6 +416,28 @@ func (a *AppManagement) UpdateComposeApp(ctx echo.Context, id codegen.ComposeApp
 		return ctx.JSON(http.StatusNotFound, codegen.ResponseNotFound{Message: &message})
 	}
 
+	force := params.Force != nil && *params.Force
+
+	plan := composeApp.PlanUpdate(force)
+
+	switch plan.Kind {
+	case service.UpdatePlanMessage:
+		return ctx.JSON(http.StatusOK, codegen.ComposeAppUpdateOK{Message: &plan.Message})
+
+	case service.UpdatePlanImages:
+		backgroundCtx := common.WithProperties(context.Background(), PropertiesFromQueryParams(ctx))
+
+		if err := composeApp.UpdateImages(backgroundCtx, plan.Services); err != nil {
+			return updateError(ctx, id, err)
+		}
+
+		message := fmt.Sprintf("compose app `%s` is being updated asynchronously", id)
+		if plan.Message != "" {
+			message += "." + plan.Message // the unchanged pinned-tag services, see PlanUpdate
+		}
+		return ctx.JSON(http.StatusOK, codegen.ComposeAppUpdateOK{Message: &message})
+	}
+
 	if params.Force != nil && !*params.Force {
 		// check if updateAvailable
 		if !service.MyService.AppStoreManagement().IsUpdateAvailable(composeApp) {
@@ -427,15 +449,23 @@ func (a *AppManagement) UpdateComposeApp(ctx echo.Context, id codegen.ComposeApp
 	backgroundCtx := common.WithProperties(context.Background(), PropertiesFromQueryParams(ctx))
 
 	if err := composeApp.Update(backgroundCtx); err != nil {
-		logger.Error("failed to update compose app", zap.Error(err), zap.String("appID", id))
-		message := err.Error()
-		return ctx.JSON(http.StatusInternalServerError, codegen.ResponseInternalServerError{Message: &message})
+		return updateError(ctx, id, err)
 	}
 
 	message := fmt.Sprintf("compose app `%s` is being updated asynchronously", id)
 	return ctx.JSON(http.StatusOK, codegen.ComposeAppUpdateOK{
 		Message: &message,
 	})
+}
+
+func updateError(ctx echo.Context, id string, err error) error {
+	message := err.Error()
+	if errors.Is(err, service.ErrAlreadyUpdating) {
+		return ctx.JSON(http.StatusConflict, codegen.ResponseInternalServerError{Message: &message})
+	}
+
+	logger.Error("failed to update compose app", zap.Error(err), zap.String("appID", id))
+	return ctx.JSON(http.StatusInternalServerError, codegen.ResponseInternalServerError{Message: &message})
 }
 
 func (a *AppManagement) SetComposeAppStatus(ctx echo.Context, id codegen.ComposeAppID) error {

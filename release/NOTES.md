@@ -17,6 +17,27 @@ Adds a background checker that tells you when a newer Docker image exists for th
   app runs after it is installed, updated (`PATCH /compose/{id}`), has its settings applied, or is uninstalled.
   SIGTERM/SIGINT stops the scheduler (waits up to 5 s for the state file) and exits.
 
+## Updating custom / non-store apps (`PATCH /v2/app_management/compose/{id}`)
+Store apps (installed from a store, not `is_uncontrolled`, still present in the store) keep the old flow: store images are
+written to the compose file, pulled and applied. Everything else (custom apps, `is_uncontrolled`, plain `docker compose up`
+projects that `ComposeService.List` returns) is a *custom* app and now updates too, using the checker's last result:
+
+- services flagged `update_available` (kind `digest`) are pulled and the project is brought up with
+  `compose up -d` semantics limited to those services: only their containers are recreated when the image changed, other
+  services, volumes, ports, env and the compose file stay as they are. No checker result for the app (checker off or not run
+  yet) or `?force=true`: every service that has an `image:` is pulled.
+- `newer_tag_available` (kind `tag`) never changes anything (pinned tags are not rewritten): the answer is 200 with a message
+  that a newer tag exists and the compose file must be edited. The checker result stays. If a digest update is applied in the
+  same call, the message is appended to the normal "being updated" text.
+- nothing flagged: 200 `compose app is up to date`.
+- Events are the usual update ones (`app:update-begin|end|error`, `docker:image:pull-*`, `docker:container:start-*`,
+  `app:install-progress`); a failed pull leaves the containers untouched. After success the single-app re-check runs.
+- An app that is already being updated is rejected with 409 (store and custom apps); the flag is always cleared when the
+  update ends, also on failure.
+- Containers of a plain compose project created by a different compose version may carry other config-hash labels; only the
+  pulled services are ever recreated, the rest is left alone even then.
+- Treating `is_uncontrolled` store apps as custom is a change: before, `PATCH` rewrote their images from the store.
+
 ## What is checked
 Every compose app `ComposeService.List` returns (store, custom, `is_uncontrolled`) with ALL its services that have an `image:`,
 plus standalone containers (the ones the app grid shows as apps: no `com.docker.compose.project` label), `app_id` = container name.

@@ -237,12 +237,15 @@ func (a *ComposeApp) Update(ctx context.Context) error {
 		logger.Info("failed to update event properties from store info", zap.Error(err), zap.String("name", a.Name))
 	}
 
+	if !MyService.AppStoreManagement().TryStartUpgrade(a.Name) {
+		return ErrAlreadyUpdating
+	}
+
 	go func(ctx context.Context) {
 		go PublishEventWrapper(ctx, common.EventTypeAppUpdateBegin, nil)
 
 		defer PublishEventWrapper(ctx, common.EventTypeAppUpdateEnd, nil)
 
-		MyService.AppStoreManagement().StartUpgrade(a.Name)
 		defer MyService.AppStoreManagement().FinishUpgrade(a.Name)
 
 		if err := a.PullAndApply(ctx, newComposeYAML); err != nil {
