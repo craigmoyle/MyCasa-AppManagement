@@ -12,6 +12,15 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # Frozen on purpose (see release/NOTES.md): the compose v2.23 / docker v24 stack moves together and
+    # needs a port, not a bump. Do not let Dependabot raise any of it on its own.
+    ignore:
+      - dependency-name: "github.com/docker/compose/v2"
+      - dependency-name: "github.com/docker/docker"
+      - dependency-name: "github.com/docker/cli"
+      - dependency-name: "github.com/docker/buildx"
+      - dependency-name: "github.com/compose-spec/compose-go"
+      - dependency-name: "github.com/moby/buildkit"
     groups:
       go-dependencies:
         patterns: ["*"]
