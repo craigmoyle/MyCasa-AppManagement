@@ -2,6 +2,26 @@
 
 Known issues, limits and design notes for the fork. Newest release first.
 
+# Unreleased: the request log no longer carries `?token=`
+
+## What was wrong (reproduced on a v1.3.5 replica)
+`route/v1.go:41` and `route/v2.go:69` installed `echo_middleware.Logger()`, which logs `${uri}`, the whole request URI. The UI opens the
+container terminal at `/v1/container/<id>/terminal?token=<login token>`, so each use wrote a valid login token into
+`journalctl -u casaos-app-management` (1 line per request in my test; 0 on the real replica, where nobody had used it).
+
+## What it does now
+`route/logger.go` (same file as MyCasa core): logs `${path}` instead of `${uri}`, same JSON fields otherwise, and redacts what could
+still carry a secret (a `?query` echoed in an error, `token|key|password|secret|authorization=value`). Echo JSON-escapes the fields, so
+a crafted path cannot forge a second log line. Tests (`route/logger_test.go`): nine hostile URLs plus Authorization/Referer/Cookie
+headers, and both routers. They failed on the default logger first.
+
+Replica: `token=ey` in the AppManagement journal after a container-terminal request with `?token=`: 1 -> 0; the line shows
+`"path":"/v1/container/nonexistent/terminal"`.
+
+## Limits
+- UserService and LocalStorage have the same default logger; not changed here.
+- The terminal still sends the token in the URL (the Gateway and browser history see it); only the log stopped keeping it.
+
 # v1.3.5: "Check then update" never downgrades
 
 ## What was wrong (reproduced on a replica with a local registry, v1.3.4 build)
