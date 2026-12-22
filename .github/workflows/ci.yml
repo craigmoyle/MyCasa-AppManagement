@@ -1,0 +1,58 @@
+name: CI
+
+# Pull-request CI. The single job is named `ci` in every MyCasa repo: that is the
+# required status check context of the `require-ci` ruleset. No secrets are used, so
+# the workflow also works for Dependabot and fork PRs (read-only token).
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same PR cancels the older run; runs on main are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      # Same Go version and action as release-craig.yml. setup-go caches the module and build cache (keyed on go.sum).
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.12"
+
+      # Same codegen as release/build.sh: oapi-codegen v1.12.4, message bus spec pinned to the tag the installer ships
+      # and checked against its sha256 (the go:generate line would fetch the moving `main`).
+      - name: Generate API code
+        run: |
+          OAPI="github.com/deepmap/oapi-codegen/cmd/oapi-codegen@v1.12.4"
+          MB_SPEC_URL="https://raw.githubusercontent.com/IceWhaleTech/CasaOS-MessageBus/v0.4.4-3-alpha2/api/message_bus/openapi.yaml"
+          MB_SPEC_SHA256="cd1f3491f235cfb1233c1e2c5e44fe78d4f3be8f845084ea151b1113b0ddf54e"
+          rm -rf codegen && mkdir -p codegen/message_bus
+          go run "$OAPI" -generate types,server,spec -package codegen api/app_management/openapi.yaml > codegen/app_management_api.go
+          mb_spec="$(mktemp)"
+          curl -fsSL "$MB_SPEC_URL" -o "$mb_spec"
+          echo "${MB_SPEC_SHA256}  ${mb_spec}" | sha256sum -c -
+          go run "$OAPI" -generate types,client -package message_bus "$mb_spec" > codegen/message_bus/api.go
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      # pkg/docker TestGetManifest2 queries Docker Hub (live network, flaky): skipped here. Everything else runs with -race.
+      - name: Test
+        run: go test -race -skip '^TestGetManifest2$' ./...
+
+      # Pinned actionlint (the image bundles shellcheck, so run: scripts are checked too).
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color=false
