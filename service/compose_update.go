@@ -11,6 +11,7 @@ import (
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/docker"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/imageupdate"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
+	"github.com/compose-spec/compose-go/types"
 	"github.com/docker/compose/v2/pkg/api"
 	"go.uber.org/zap"
 )
@@ -20,7 +21,7 @@ var ErrAlreadyUpdating = fmt.Errorf("compose app is already being updated")
 type UpdatePlanKind int
 
 const (
-	UpdatePlanStore   UpdatePlanKind = iota // store app: the existing flow (store images, compose file rewritten)
+	UpdatePlanStore   UpdatePlanKind = iota // store app whose store tag is newer: write the store tag, pull, apply (compose file rewritten)
 	UpdatePlanImages                        // custom app: pull Services and recreate what changed, compose file untouched
 	UpdatePlanMessage                       // nothing to do: answer Message
 )
@@ -28,7 +29,40 @@ const (
 type UpdatePlan struct {
 	Kind     UpdatePlanKind
 	Services []string
+	Tags     map[string]string // UpdatePlanStore: service -> image to write
 	Message  string
+}
+
+// TagPlan is what the store would change in a store app's images: only where its tag is STRICTLY newer than the tag
+// the app has (same repository, same tag shape). Everything else, a tag the user set included, stays as it is.
+type TagPlan struct {
+	Apply map[string]string // service -> store image
+	Notes []string          // services whose local tag is newer than the store's (kept)
+}
+
+// PlanStoreTags compares the images of the local services with the store's, per service name.
+func PlanStoreTags(local, store types.Services) TagPlan {
+	var plan TagPlan
+
+	for _, st := range store {
+		for _, lo := range local {
+			if lo.Name != st.Name {
+				continue
+			}
+
+			switch imageupdate.CompareImageTags(lo.Image, st.Image) {
+			case imageupdate.TagStoreNewer:
+				if plan.Apply == nil {
+					plan.Apply = map[string]string{}
+				}
+				plan.Apply[lo.Name] = st.Image
+			case imageupdate.TagLocalNewer:
+				plan.Notes = append(plan.Notes, fmt.Sprintf("`%s` is newer than the store's `%s`: left as it is.", lo.Image, st.Image))
+			}
+		}
+	}
+
+	return plan
 }
 
 // IsStoreManaged tells whether the update must follow the app store flow: the app was installed from a store,
@@ -40,18 +74,21 @@ func IsStoreManaged(info *codegen.ComposeAppStoreInfo, storeFound bool) bool {
 	return info.IsUncontrolled == nil || !*info.IsUncontrolled
 }
 
-// PlanUpdate decides what `PATCH /compose/{id}` does. res is the image checker's result for the app (nil when it
-// has none: checker off or not run yet), imageServices the services that have an `image:`.
-//   - store app: unchanged flow.
-//   - custom app: digest-flagged services are pulled and recreated; the compose file is never rewritten, so a newer
-//     VERSION tag (kind tag) only produces an explanation. Without a result (or with force) all image services are pulled.
-func PlanUpdate(isStore bool, res *imageupdate.AppResult, imageServices []string, force bool) UpdatePlan {
-	if isStore {
-		return UpdatePlan{Kind: UpdatePlanStore}
+// PlanUpdate decides what `PATCH /compose/{id}` does. tags is what the store would change (empty for custom apps),
+// res is the image checker's result for the app (nil when it has none: checker off or not run yet), imageServices the
+// services that have an `image:`.
+//   - store tag strictly newer than the app's: store flow (tag written to the compose file, pull, apply). force does
+//     not change that: no flag ever makes the store overwrite a tag that is not older.
+//   - otherwise (custom apps, store apps with nothing newer in the store, tags the user bumped): digest-flagged
+//     services are pulled and recreated; the compose file is never rewritten, so a newer VERSION tag (kind tag) only
+//     produces an explanation. Without a result (or with force) all image services are pulled.
+func PlanUpdate(tags TagPlan, res *imageupdate.AppResult, imageServices []string, force bool) UpdatePlan {
+	if len(tags.Apply) > 0 {
+		return UpdatePlan{Kind: UpdatePlanStore, Tags: tags.Apply}
 	}
 
 	var digest []string
-	var tags []imageupdate.ServiceResult
+	var newer []imageupdate.ServiceResult
 
 	if res != nil {
 		for _, s := range res.Services {
@@ -59,23 +96,30 @@ func PlanUpdate(isStore bool, res *imageupdate.AppResult, imageServices []string
 			case imageupdate.StatusUpdateAvailable:
 				digest = append(digest, s.Service)
 			case imageupdate.StatusNewerTagAvailable:
-				tags = append(tags, s)
+				newer = append(newer, s)
 			}
 		}
 	}
 
 	tagNote := ""
-	for _, s := range tags {
+	for _, s := range newer {
 		tagNote += fmt.Sprintf(" A newer version tag exists for `%s` (`%s` -> `%s`): the update does not change pinned tags, edit the image tag in the compose file to use it.", s.Image, s.Current.Tag, s.Latest.Tag)
+	}
+
+	keptNote := "" // services the store would have downgraded
+	for _, n := range tags.Notes {
+		keptNote += " " + n
 	}
 
 	switch {
 	case len(digest) > 0:
-		return UpdatePlan{Kind: UpdatePlanImages, Services: digest, Message: tagNote}
+		return UpdatePlan{Kind: UpdatePlanImages, Services: digest, Message: tagNote + keptNote}
 	case res == nil || force:
 		return UpdatePlan{Kind: UpdatePlanImages, Services: imageServices}
-	case len(tags) > 0:
-		return UpdatePlan{Kind: UpdatePlanMessage, Message: strings.TrimSpace(tagNote)}
+	case len(newer) > 0:
+		return UpdatePlan{Kind: UpdatePlanMessage, Message: strings.TrimSpace(tagNote + keptNote)}
+	case keptNote != "":
+		return UpdatePlan{Kind: UpdatePlanMessage, Message: "compose app is up to date." + keptNote}
 	default:
 		return UpdatePlan{Kind: UpdatePlanMessage, Message: "compose app is up to date"}
 	}
@@ -85,10 +129,14 @@ func PlanUpdate(isStore bool, res *imageupdate.AppResult, imageServices []string
 func (a *ComposeApp) PlanUpdate(force bool) UpdatePlan {
 	info, _ := a.StoreInfo(false) // no x-casaos (plain compose app) -> nil info -> custom
 
-	storeFound := false
+	var storeApp *ComposeApp
 	if info != nil && info.StoreAppID != nil && *info.StoreAppID != "" {
-		storeApp, err := MyService.AppStoreManagement().ComposeApp(*info.StoreAppID)
-		storeFound = err == nil && storeApp != nil
+		storeApp, _ = MyService.AppStoreManagement().ComposeApp(*info.StoreAppID)
+	}
+
+	var tags TagPlan
+	if IsStoreManaged(info, storeApp != nil) {
+		tags = PlanStoreTags(a.Services, storeApp.Services)
 	}
 
 	var res *imageupdate.AppResult
@@ -109,7 +157,7 @@ func (a *ComposeApp) PlanUpdate(force bool) UpdatePlan {
 		}
 	}
 
-	return PlanUpdate(IsStoreManaged(info, storeFound), res, imageServices, force)
+	return PlanUpdate(tags, res, imageServices, force)
 }
 
 // UpdateImages updates a custom app: pulls the images of the given services and runs the equivalent of

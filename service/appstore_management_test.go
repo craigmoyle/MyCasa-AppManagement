@@ -129,9 +129,21 @@ func TestIsUpgradable(t *testing.T) {
 	assert.NilError(t, err)
 	assert.Assert(t, !upgradable)
 
+	// a tag that is not comparable (other shape) is not an update: the update would leave it alone
 	storeComposeApp.Services[0].Image = storeMainAppImage + ":test"
 
 	upgradable, err = appStoreManagement.IsUpdateAvailableWith(localComposeApp, storeComposeApp)
 	assert.NilError(t, err)
-	assert.Assert(t, upgradable)
+	assert.Assert(t, !upgradable)
+
+	// only a store tag that is strictly newer is an update; a tag the user bumped (newer than the store's) is not
+	localComposeApp.Services[0].Image = storeMainAppImage + ":1.2.0"
+
+	for tag, want := range map[string]bool{"1.3.0": true, "1.2.0": false, "1.0.0": false} {
+		storeComposeApp.Services[0].Image = storeMainAppImage + ":" + tag
+
+		upgradable, err = appStoreManagement.IsUpdateAvailableWith(localComposeApp, storeComposeApp)
+		assert.NilError(t, err)
+		assert.Equal(t, upgradable, want, "store tag %s vs local 1.2.0", tag)
+	}
 }

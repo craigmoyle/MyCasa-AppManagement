@@ -168,7 +168,9 @@ func (a *ComposeApp) SetTitle(title, lang string) {
 	}
 }
 
-func (a *ComposeApp) Update(ctx context.Context) error {
+// Update is the store flow: tags (service -> store image, from PlanStoreTags) are written to the compose file, pulled
+// and applied. Nothing else of the store's compose is copied, and a tag that is not older than the store's is never in tags.
+func (a *ComposeApp) Update(ctx context.Context, tags map[string]string) error {
 	if len(a.ComposeFiles) <= 0 {
 		return ErrComposeFileNotFound
 	}
@@ -209,16 +211,8 @@ func (a *ComposeApp) Update(ctx context.Context) error {
 		return ErrComposeAppNotMatch
 	}
 
-	for _, service := range storeComposeApp.Services {
-		localComposeAppService := a.App(service.Name)
-
-		for _, tag := range common.NeedCheckDigestTags {
-			if strings.HasSuffix(service.Image, tag) {
-				// keep latest
-			} else {
-				localComposeAppService.Image = service.Image
-			}
-		}
+	for name, image := range tags {
+		a.App(name).Image = image // present: the service lists were checked above
 	}
 
 	// the code is need by stable diffusion.

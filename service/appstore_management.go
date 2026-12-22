@@ -276,6 +276,27 @@ func (a *AppStoreManagement) AppStoreMap() (map[string]AppStore, error) {
 	return appStoreMap, nil
 }
 
+// orderedAppStores lists the configured stores in config order. AppStoreMap is a map: ranging over it picks a random
+// store per call, which is wrong when two stores carry the same app (the first one in the config wins).
+func orderedAppStores() []AppStore {
+	var stores []AppStore
+
+	seen := map[string]bool{}
+
+	for _, url := range config.ServerInfo.AppStoreList {
+		if seen[url] {
+			continue
+		}
+		seen[url] = true
+
+		if appStore, err := AppStoreByURL(url); err == nil {
+			stores = append(stores, appStore)
+		}
+	}
+
+	return stores
+}
+
 // AppStore interface
 func (a *AppStoreManagement) CategoryMap() (map[string]codegen.CategoryInfo, error) {
 	appStoreMap, err := a.AppStoreMap()
@@ -382,15 +403,9 @@ func (a *AppStoreManagement) Recommend() ([]string, error) {
 func (a *AppStoreManagement) Catalog() (map[string]*ComposeApp, error) {
 	catalog := map[string]*ComposeApp{}
 
-	appStoreMap, err := a.AppStoreMap()
-	if err != nil {
-		return nil, err
-	}
-
 	allFailed := true
 
-	for _, appStore := range appStoreMap {
-
+	for _, appStore := range orderedAppStores() {
 		c, err := appStore.Catalog()
 		if err != nil {
 			logger.Error("error while getting appstore catalog", zap.Error(err))
@@ -399,7 +414,9 @@ func (a *AppStoreManagement) Catalog() (map[string]*ComposeApp, error) {
 
 		allFailed = false
 		for storeAppID, composeApp := range c {
-			catalog[storeAppID] = composeApp
+			if _, ok := catalog[storeAppID]; !ok { // same app in two stores: the first store in the config wins, like ComposeApp
+				catalog[storeAppID] = composeApp
+			}
 		}
 	}
 
@@ -414,7 +431,7 @@ func (a *AppStoreManagement) Catalog() (map[string]*ComposeApp, error) {
 	}
 
 	logger.Info("Using default appstore")
-	catalog, err = a.defaultAppStore.Catalog()
+	catalog, err := a.defaultAppStore.Catalog()
 	if err != nil {
 		return map[string]*ComposeApp{}, err
 	}
@@ -445,12 +462,7 @@ func (a *AppStoreManagement) UpdateCatalog() error {
 }
 
 func (a *AppStoreManagement) ComposeApp(id string) (*ComposeApp, error) {
-	appStoreMap, err := a.AppStoreMap()
-	if err != nil {
-		return nil, err
-	}
-
-	for _, appStore := range appStoreMap {
+	for _, appStore := range orderedAppStores() {
 		composeApp, appErr := appStore.ComposeApp(id)
 		if appErr != nil {
 			logger.Error("error while getting appstore compose app", zap.Error(appErr))
@@ -583,8 +595,10 @@ func (a *AppStoreManagement) IsUpdateAvailableWith(composeApp *ComposeApp, store
 		// match means no update available
 		return !match, nil
 	}
-	storeTag, err := storeComposeApp.MainTag()
-	return currentTag != storeTag, err
+
+	// same rule as the update itself: only a store tag that is strictly newer counts, so a tag the user bumped
+	// (newer than the store's) is no update and never a downgrade.
+	return len(PlanStoreTags(composeApp.Services, storeComposeApp.Services).Apply) > 0, nil
 }
 
 func (a *AppStoreManagement) IsUpdating(appID string) bool {

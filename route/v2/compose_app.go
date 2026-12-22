@@ -438,17 +438,11 @@ func (a *AppManagement) UpdateComposeApp(ctx echo.Context, id codegen.ComposeApp
 		return ctx.JSON(http.StatusOK, codegen.ComposeAppUpdateOK{Message: &message})
 	}
 
-	if params.Force != nil && !*params.Force {
-		// check if updateAvailable
-		if !service.MyService.AppStoreManagement().IsUpdateAvailable(composeApp) {
-			message := fmt.Sprintf("compose app `%s` is up to date", id)
-			return ctx.JSON(http.StatusOK, codegen.ComposeAppUpdateOK{Message: &message})
-		}
-	}
-
+	// UpdatePlanStore: the plan already holds only store tags that are strictly newer than the app's, so there is
+	// nothing left to check (the cached IsUpdateAvailable answer may be an hour old).
 	backgroundCtx := common.WithProperties(context.Background(), PropertiesFromQueryParams(ctx))
 
-	if err := composeApp.Update(backgroundCtx); err != nil {
+	if err := composeApp.Update(backgroundCtx, plan.Tags); err != nil {
 		return updateError(ctx, id, err)
 	}
 
