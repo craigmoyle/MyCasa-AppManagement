@@ -9,6 +9,7 @@ import (
 	v1 "github.com/IceWhaleTech/CasaOS-AppManagement/route/v1"
 	"github.com/IceWhaleTech/CasaOS-Common/external"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/jwt"
+	echojwt "github.com/labstack/echo-jwt/v4"
 	"github.com/labstack/echo/v4"
 	echo_middleware "github.com/labstack/echo/v4/middleware"
 )
@@ -20,6 +21,12 @@ const (
 
 func InitV1Router() http.Handler {
 	e := echo.New()
+
+	// Echo >= 4.16 ignores X-Forwarded-For in RealIP() unless an extractor is set. The Gateway proxies to
+	// this server from loopback with a sanitized X-Forwarded-For, so without this every proxied request
+	// would look like loopback and skip JWT. Only loopback peers are trusted.
+	e.IPExtractor = echo.ExtractIPFromXFFHeader(echo.TrustLinkLocal(false), echo.TrustPrivateNet(false))
+
 	e.Use((echo_middleware.CORSWithConfig(echo_middleware.CORSConfig{
 		AllowOrigins:     []string{"*"},
 		AllowMethods:     []string{echo.POST, echo.GET, echo.OPTIONS, echo.PUT, echo.DELETE},
@@ -35,11 +42,13 @@ func InitV1Router() http.Handler {
 
 	v1Group := e.Group("/v1")
 
-	v1Group.Use(echo_middleware.JWTWithConfig(echo_middleware.JWTConfig{
+	v1Group.Use(echojwt.WithConfig(echojwt.Config{
 		Skipper: func(c echo.Context) bool {
 			return c.RealIP() == "::1" || c.RealIP() == "127.0.0.1"
 		},
-		ParseTokenFunc: func(token string, c echo.Context) (interface{}, error) {
+		// keeps the response body the pre-echo-jwt middleware returned ({"message":"Unauthorized"})
+		ErrorHandler: func(c echo.Context, err error) error { return echo.ErrUnauthorized },
+		ParseTokenFunc: func(c echo.Context, token string) (interface{}, error) {
 			valid, claims, err := jwt.Validate(token, func() (*ecdsa.PublicKey, error) { return external.GetPublicKey(config.CommonInfo.RuntimePath) })
 			if err != nil || !valid {
 				return nil, echo.ErrUnauthorized

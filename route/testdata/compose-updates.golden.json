@@ -1,0 +1,98 @@
+{
+  "data": {
+    "apps": [
+      {
+        "app_id": "nginx",
+        "services": [
+          {
+            "checked_at": "2026-12-22T01:02:03Z",
+            "current": {
+              "digest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+              "tag": "1.27"
+            },
+            "image": "nginx:1.27",
+            "kind": "digest",
+            "latest": {
+              "digest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+              "tag": "1.27"
+            },
+            "message": "",
+            "service": "nginx",
+            "status": "up_to_date"
+          }
+        ],
+        "store_app_id": "Nginx",
+        "update_available": false
+      },
+      {
+        "app_id": "syncthing",
+        "services": [
+          {
+            "checked_at": "2026-12-22T01:02:03Z",
+            "current": {
+              "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "tag": "latest"
+            },
+            "image": "linuxserver/syncthing:latest",
+            "kind": "digest",
+            "latest": {
+              "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+              "tag": "latest"
+            },
+            "message": "",
+            "service": "syncthing",
+            "status": "update_available"
+          }
+        ],
+        "store_app_id": "Syncthing",
+        "update_available": true
+      },
+      {
+        "app_id": "whoami",
+        "services": [
+          {
+            "checked_at": "2026-12-22T01:02:03Z",
+            "current": {
+              "digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+              "tag": "v1.10.1"
+            },
+            "image": "traefik/whoami:v1.10.1",
+            "kind": "tag",
+            "latest": {
+              "digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+              "tag": "v1.10.3"
+            },
+            "message": "",
+            "service": "web",
+            "status": "newer_tag_available"
+          },
+          {
+            "checked_at": "2026-12-22T01:02:03Z",
+            "current": {
+              "digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+              "tag": "1"
+            },
+            "image": "registry.example.com/private/db:1",
+            "kind": "digest",
+            "latest": {
+              "digest": "",
+              "tag": "1"
+            },
+            "message": "registry requires login",
+            "service": "db",
+            "status": "unknown"
+          }
+        ],
+        "store_app_id": null,
+        "update_available": true
+      }
+    ],
+    "checking": false,
+    "enabled": true,
+    "interval_seconds": 43200,
+    "last_run_at": "2026-12-22T01:02:03Z",
+    "next_run_at": null,
+    "update_count": 2
+  },
+  "message": "ok"
+}

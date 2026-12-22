@@ -596,6 +596,12 @@ func (a *AppStoreManagement) StartUpgrade(appID string) {
 	a.isAppUpgrading.Store(appID, struct{}{})
 }
 
+// TryStartUpgrade marks the app as updating; false means it already was (the update must be rejected).
+func (a *AppStoreManagement) TryStartUpgrade(appID string) bool {
+	_, loaded := a.isAppUpgrading.LoadOrStore(appID, struct{}{})
+	return !loaded
+}
+
 func (a *AppStoreManagement) FinishUpgrade(appID string) {
 	a.isAppUpgrading.Delete(appID)
 	a.isAppUpgradable.Remove(appID)

@@ -11,7 +11,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/IceWhaleTech/CasaOS-AppManagement/common"
@@ -101,6 +103,20 @@ func main() {
 		crontab.Start()
 		defer crontab.Stop()
 
+	}
+
+	// image update awareness: scheduler (first run ~2 min after start) and on-demand checks; stops on SIGINT/SIGTERM
+	{
+		service.InitImageUpdates(ctx)
+
+		sigs := make(chan os.Signal, 1)
+		signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
+		go func() {
+			<-sigs
+			cancel()
+			service.ImageUpdates.Wait(5 * time.Second)
+			os.Exit(0)
+		}()
 	}
 
 	// register at message bus

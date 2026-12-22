@@ -68,7 +68,9 @@ func main() {
 	}
 
 	migrationTools := []interfaces.MigrationTool{
-		NewMigration0415AndOlder(),
+		// NewMigrationDummy(),
+		NewMigration044AndOlder(),
+		NewMigration0412AndOlder(),
 	}
 
 	var selectedMigrationTool interfaces.MigrationTool

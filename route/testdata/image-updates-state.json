@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "last_run_at": "2026-12-22T01:02:03Z",
+  "apps": {
+    "syncthing": {
+      "app_id": "syncthing",
+      "store_app_id": "Syncthing",
+      "title": "Syncthing",
+      "services": [
+        {
+          "service": "syncthing",
+          "image": "linuxserver/syncthing:latest",
+          "kind": "digest",
+          "status": "update_available",
+          "current": {"tag": "latest", "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"},
+          "latest": {"tag": "latest", "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"},
+          "message": "",
+          "checked_at": "2026-12-22T01:02:03Z"
+        }
+      ]
+    },
+    "whoami": {
+      "app_id": "whoami",
+      "store_app_id": null,
+      "services": [
+        {
+          "service": "web",
+          "image": "traefik/whoami:v1.10.1",
+          "kind": "tag",
+          "status": "newer_tag_available",
+          "current": {"tag": "v1.10.1", "digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333"},
+          "latest": {"tag": "v1.10.3", "digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444"},
+          "message": "",
+          "checked_at": "2026-12-22T01:02:03Z"
+        },
+        {
+          "service": "db",
+          "image": "registry.example.com/private/db:1",
+          "kind": "digest",
+          "status": "unknown",
+          "current": {"tag": "1", "digest": "sha256:5555555555555555555555555555555555555555555555555555555555555555"},
+          "latest": {"tag": "1", "digest": ""},
+          "message": "registry requires login",
+          "checked_at": "2026-12-22T01:02:03Z"
+        }
+      ]
+    },
+    "nginx": {
+      "app_id": "nginx",
+      "store_app_id": "Nginx",
+      "services": [
+        {
+          "service": "nginx",
+          "image": "nginx:1.27",
+          "kind": "digest",
+          "status": "up_to_date",
+          "current": {"tag": "1.27", "digest": "sha256:6666666666666666666666666666666666666666666666666666666666666666"},
+          "latest": {"tag": "1.27", "digest": "sha256:6666666666666666666666666666666666666666666666666666666666666666"},
+          "message": "",
+          "checked_at": "2026-12-22T01:02:03Z"
+        }
+      ]
+    }
+  },
+  "notified": {}
+}

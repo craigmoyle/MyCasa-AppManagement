@@ -446,6 +446,39 @@ paths:
         "500":
           $ref: "#/components/responses/ResponseInternalServerError"
 
+  /compose/updates:
+    get:
+      summary: Image update status of all deployed apps
+      description: |
+        Results of the last image update check (cached, no registry traffic): compose apps (store, custom and
+        uncontrolled) and standalone containers. `update_available` (app level) is true when any service is
+        `update_available` (same tag, newer build) or `newer_tag_available` (a newer version tag exists).
+      operationId: getComposeUpdates
+      tags:
+        - Compose methods
+      responses:
+        "200":
+          $ref: "#/components/responses/ComposeUpdatesOK"
+
+  /compose/updates/check:
+    post:
+      summary: Start an image update check
+      description: |
+        Starts a check in the background and returns immediately. With `app_id` only that app is re-checked.
+        Idempotent while a full run is in progress. Does nothing when `UpdateCheckEnabled = false`.
+      operationId: checkComposeUpdates
+      tags:
+        - Compose methods
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ComposeUpdatesCheckRequest"
+      responses:
+        "202":
+          $ref: "#/components/responses/ComposeUpdatesCheckAccepted"
+
   /compose/{id}:
     get:
       summary: Get compose details of a locally installed app
@@ -1103,6 +1136,25 @@ components:
           schema:
             $ref: "#/components/schemas/BaseResponse"
 
+    ComposeUpdatesOK:
+      description: OK
+      content:
+        application/json:
+          schema:
+            properties:
+              message:
+                type: string
+                example: ok
+              data:
+                $ref: "#/components/schemas/ComposeUpdates"
+
+    ComposeUpdatesCheckAccepted:
+      description: Accepted
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/BaseResponse"
+
     ComposeAppUpdateOK:
       description: OK
       content:
@@ -1207,6 +1259,97 @@ components:
                     items:
                       $ref: "#/components/schemas/WebAppGridItem"
   schemas:
+    ComposeUpdatesCheckRequest:
+      properties:
+        app_id:
+          description: re-check only this app (compose project name or container name)
+          type: string
+          example: syncthing
+
+    ImageUpdateTagDigest:
+      required: [tag, digest]
+      properties:
+        tag:
+          type: string
+          example: 1.29.7
+        digest:
+          description: empty when unknown
+          type: string
+          example: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+    ImageUpdateService:
+      required: [service, image, kind, status, current, latest, message, checked_at]
+      properties:
+        service:
+          type: string
+          example: syncthing
+        image:
+          type: string
+          example: linuxserver/syncthing:1.29.7
+        kind:
+          description: "`digest`: same tag, newer build. `tag`: a newer version tag exists."
+          type: string
+          example: digest
+        status:
+          description: "`up_to_date`, `update_available`, `newer_tag_available`, `unknown` or `error`"
+          type: string
+          example: update_available
+        current:
+          $ref: "#/components/schemas/ImageUpdateTagDigest"
+        latest:
+          description: for `newer_tag_available`, `latest.tag` is the newer tag
+          $ref: "#/components/schemas/ImageUpdateTagDigest"
+        message:
+          description: reason for `unknown`/`error`, e.g. `registry requires login`
+          type: string
+        checked_at:
+          type: string
+          format: date-time
+
+    ImageUpdateApp:
+      required: [app_id, store_app_id, update_available, services]
+      properties:
+        app_id:
+          description: compose project name (or container name for standalone containers)
+          type: string
+          example: syncthing
+        store_app_id:
+          type: string
+          nullable: true
+          example: Syncthing
+        update_available:
+          type: boolean
+        services:
+          type: array
+          items:
+            $ref: "#/components/schemas/ImageUpdateService"
+
+    ComposeUpdates:
+      required: [enabled, checking, interval_seconds, last_run_at, next_run_at, update_count, apps]
+      properties:
+        enabled:
+          type: boolean
+        checking:
+          type: boolean
+        interval_seconds:
+          type: integer
+          example: 43200
+        last_run_at:
+          type: string
+          format: date-time
+          nullable: true
+        next_run_at:
+          type: string
+          format: date-time
+          nullable: true
+        update_count:
+          description: number of apps with `update_available=true`
+          type: integer
+        apps:
+          type: array
+          items:
+            $ref: "#/components/schemas/ImageUpdateApp"
+
     BaseResponse:
       properties:
         message:

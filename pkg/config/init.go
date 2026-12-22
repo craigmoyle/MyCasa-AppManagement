@@ -25,6 +25,11 @@ var (
 		LogPath:      constants.DefaultLogPath,
 		LogSaveName:  common.AppManagementServiceName,
 		LogFileExt:   "log",
+
+		UpdateCheckEnabled:  true,
+		UpdateCheckInterval: "12h",
+		UpdateNotifyFormat:  "ntfy",
+		UpdateStatePath:     filepath.Join(constants.DefaultDataPath, "app-management", "image-updates.json"),
 	}
 
 	ServerInfo = &model.ServerModel{

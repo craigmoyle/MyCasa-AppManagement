@@ -1,0 +1,161 @@
+# Release notes: CasaOS-AppManagement v1.3.4: image update awareness
+
+Adds a background checker that tells you when a newer Docker image exists for the apps you run. It only looks
+(anonymous registry requests); it never pulls, recreates or edits anything.
+
+- `GET  /v2/app_management/compose/updates`: cached result of the last run (no registry traffic).
+- `POST /v2/app_management/compose/updates/check`: starts a run (202). Optional body `{"app_id":"name"}` re-checks one app.
+  Idempotent while a full run is in progress. Both routes sit behind the normal JWT middleware.
+- Message bus event `app-management:app:image-update-available` (properties `app:name`, `app:title`, `image:name`,
+  `image:current`, `image:latest`, `image:kind`). Sent once per (app, image, latest digest-or-tag); what was announced is persisted.
+- Config (`[app]` in `/etc/casaos/app-management.conf`, all optional, see the sample): `UpdateCheckEnabled = true`,
+  `UpdateCheckInterval = 12h` (minimum 1h), `UpdateNotifyWebhook =` (empty = off), `UpdateNotifyFormat = ntfy|json`.
+  The webhook URL is only read from the file; only its host is ever logged (ntfy topics are secrets).
+- State: `/var/lib/casaos/app-management/image-updates.json` (0600, written atomically). Delete it to forget results and
+  notifications (everything pending is announced again at the next run).
+- Schedule: first run about 2 minutes after start (random +0-30 s), then every interval, never overlapping. A re-check of one
+  app runs after it is installed, updated (`PATCH /compose/{id}`), has its settings applied, or is uninstalled.
+  SIGTERM/SIGINT stops the scheduler (waits up to 5 s for the state file) and exits.
+
+## Updating custom / non-store apps (`PATCH /v2/app_management/compose/{id}`)
+Store apps (installed from a store, not `is_uncontrolled`, still present in the store) keep the old flow: store images are
+written to the compose file, pulled and applied. Everything else (custom apps, `is_uncontrolled`, plain `docker compose up`
+projects that `ComposeService.List` returns) is a *custom* app and now updates too, using the checker's last result:
+
+- services flagged `update_available` (kind `digest`) are pulled and the project is brought up with
+  `compose up -d` semantics limited to those services: only their containers are recreated when the image changed, other
+  services, volumes, ports, env and the compose file stay as they are. No checker result for the app (checker off or not run
+  yet) or `?force=true`: every service that has an `image:` is pulled.
+- `newer_tag_available` (kind `tag`) never changes anything (pinned tags are not rewritten): the answer is 200 with a message
+  that a newer tag exists and the compose file must be edited. The checker result stays. If a digest update is applied in the
+  same call, the message is appended to the normal "being updated" text.
+- nothing flagged: 200 `compose app is up to date`.
+- Events are the usual update ones (`app:update-begin|end|error`, `docker:image:pull-*`, `docker:container:start-*`,
+  `app:install-progress`); a failed pull leaves the containers untouched. After success the single-app re-check runs.
+- An app that is already being updated is rejected with 409 (store and custom apps); the flag is always cleared when the
+  update ends, also on failure.
+- Containers of a plain compose project created by a different compose version may carry other config-hash labels; only the
+  pulled services are ever recreated, the rest is left alone even then.
+- Treating `is_uncontrolled` store apps as custom is a change: before, `PATCH` rewrote their images from the store.
+
+## What is checked
+Every compose app `ComposeService.List` returns (store, custom, `is_uncontrolled`) with ALL its services that have an `image:`,
+plus standalone containers (the ones the app grid shows as apps: no `com.docker.compose.project` label), `app_id` = container name.
+
+- Local digest: the RepoDigests entry (same repository) of the image the app's container ACTUALLY runs (container image ID);
+  with no container (never started) the local image by name.
+- `update_available` (kind `digest`): registry digest for the same tag != the local digest. The registry is asked with
+  `HEAD /v2/<repo>/manifests/<tag>` and an Accept covering OCI index, manifest list, OCI manifest and Docker v2 manifest, so
+  multi-arch tags return the INDEX digest, which is what RepoDigests holds after a pull (no per-platform false positives).
+  If HEAD gives no digest header or 405, it falls back to GET and hashes the body.
+- `newer_tag_available` (kind `tag`): only when the digest check says up to date AND the tag parses as a version
+  (`v?MAJOR[.MINOR[.PATCH[.BUILD]]]` + optional label suffix such as `-alpine`, `-ls289`, `ubu2604-ls53`). Tags come from
+  `/v2/<repo>/tags/list?n=1000` (Link pagination, max 20 pages). Only tags of the same shape are compared: same `v`
+  prefix, same number of numeric components, same suffix pattern with digit runs masked (`16.2-alpine` only sees
+  `*-alpine`, never `16.4`; `5.12.0-ls289` sees `-ls#`). The highest strictly greater one wins. Numeric components compare
+  first, then the numbers inside the suffix (`ls289` -> `ls290`). Prerelease-looking suffixes (alpha, beta, rc, pre, dev,
+  nightly, snapshot, canary, edge, ...) are ignored unless the current tag is one. `latest`, `stable`, `main`, hashes,
+  `sha-...`: never compared by version, digest only.
+- A digest update on a pinned tag wins over a newer tag for the same service (it is what "Check then update" fixes).
+
+## Registries
+Docker Hub (`registry-1.docker.io`, `library/` for official images), ghcr.io, lscr.io (redirect to ghcr, followed by hand so
+the token for the new host is used), quay.io, gcr/k8s style, and any registry that answers the standard
+`Www-Authenticate: Bearer realm=...,service=...,scope=...` challenge to an anonymous request. HTTP(S)_PROXY is honoured;
+every request has a 20 s timeout; one run is capped at 20 minutes. Requests to one registry are sequential with a 250 ms
+pause; 429/503 honour `Retry-After` (capped at 30 s) with up to 3 retries, then the registry is skipped for the rest of the run.
+TLS verification is ON. The old `pkg/docker/digest.go` (still used by the existing "is update available" paths and v1 pulls)
+still has `InsecureSkipVerify: true`; it was left alone on purpose (existing behaviour), the new checker does not use it.
+Plain HTTP is used ONLY for loopback registries (`localhost`, `127.0.0.0/8`, `::1`; https first, http as fallback), like Docker's own
+default insecure-registry rule. Any other plain-HTTP or self-signed registry is `error` (not supported).
+
+## Failure modes (what you will see)
+| Situation | Result |
+|---|---|
+| private registry / anonymous token refused / `Basic` challenge / 403 | `unknown`, message `registry requires login` (credentials are not supported) |
+| image or tag not in the registry (locally built, deleted, Hub private repo answers 401/404) | `unknown`, `image not found in registry ...` |
+| local image has no RepoDigests (built locally, loaded from tar, pulled by id, `@sha256` pinned) | `unknown` with a message |
+| network error, timeout, 5xx, rate limit (429) that survives the retries | `error` with the reason |
+| tag list fails or has more than 20 pages | digest verdict kept; `message` says the newer-tag check was skipped |
+| run budget (20 min) exhausted | remaining services `error` |
+| digest changed because the maintainer rebuilt the index (new attestation/arch) though your platform layers did not | reported as `update_available` (index-level compare). The pull is then a no-op |
+| tag shape heuristics | will miss odd schemes (calendar tags mixed with semver in one repo, renamed variants) and cannot know about breaking major jumps: `16.2` reports `16.4`, and `17` if the repo has a `17` of the same shape |
+| container created from a moved tag (old image now untagged) | RepoDigests may be empty there: `unknown` until the app is updated |
+| an app literally named `updates` | its `GET /compose/updates` is shadowed by the new route (`/compose/{id}` still works for others) |
+| `UpdateCheckEnabled = false` | no schedule, no network; POST check answers 202 `update check is disabled`; GET still returns the last stored results |
+
+Docker Hub anonymous limits: HEAD manifest requests do not count as pulls; `tags/list` is rate limited (~1500/min seen). Many
+apps with different repositories cost 2-3 requests per repository per run.
+
+# Release notes: CasaOS-AppManagement v1.3.3 (security rebuild of v0.4.10-alpha2)
+
+Base: upstream tag `v0.4.10-alpha2` (what the CasaOS installer ships). Built with Go 1.26.12, amd64 only.
+Version `v1.3.3` is the next patch above upstream's highest tag (`v1.3.2-alpha2`).
+
+## What changed
+- Dependency uplift (see `go.mod`): echo 4.10.2 -> 4.16.6 (+ echo-jwt/v4 4.4.0), x/net, x/crypto, x/text, x/sys, x/oauth2,
+  grpc 1.83.2, protobuf, otel, jwt/v4 4.5.2, kin-openapi 0.114 -> 0.149, go-getter 1.7.0 -> 1.8.6,
+  containerd 1.7.7 -> 1.7.27, docker/docker + docker/cli 24.0.7 -> 24.0.9, docker/distribution, klauspost/compress, xz,
+  brotli, go-jose, aws-sdk-go-v2 and the transitive modules they pull in. `go` directive 1.21 -> 1.26.0.
+  CasaOS-Common stays pinned at v0.4.8-alpha19.
+- Echo >= 4.16 no longer trusts `X-Forwarded-For` in `RealIP()` by default. Both routers (v1, v2) now set
+  `e.IPExtractor = echo.ExtractIPFromXFFHeader(TrustLinkLocal(false), TrustPrivateNet(false))`, so only loopback proxies are
+  trusted and a request proxied by the Gateway keeps its real client IP. Without it every proxied request would look
+  like loopback and skip JWT. `route/ip_test.go` covers it (it fails if the extractor is removed). Side effect: a LAN peer
+  can no longer pass as loopback via `X-Real-IP`, which echo 4.10 honoured.
+- `fmt.Errorf(message)` in `service/image.go` now `fmt.Errorf("%s", message)` (go vet, now enforced because of the go directive).
+- `AppManagementVersion` constant 0.4.5 -> 1.3.3.
+
+## Pins that could not move (documented, not fixed)
+govulncheck (symbol level, Go 1.26.12): 70 reachable findings before, 17 after (module level: 132 -> 26).
+Everything left sits in the Docker/compose library stack, which is frozen by `docker/compose/v2 v2.23.3`:
+
+- compose >= 2.24 requires `compose-spec/compose-go/v2`; this repo uses compose-go v1 types and loader throughout
+  (`service/`, `model/`, `route/v2/`, `cmd/validator`). Moving is a rewrite of the compose model code, not a version bump.
+- compose 2.23.3 does not compile against `docker/docker` or `docker/cli` 25+ (RestartPolicyMode, `container.RunExec`,
+  `ContainerAPIClient` changed), and `buildx` 0.12.0 does not compile against `buildkit` >= 0.13.0 final
+  (`detect.Exporter` arity). `buildkit` 0.13.0-beta1 does not compile against `containerd` >= 1.7.28
+  (`FetchTokenResponse.ExpiresIn` renamed). So containerd stops at 1.7.27 and docker/cli/buildx/buildkit stay put.
+- Overrides kept in `go.mod`: `otelgrpc` pinned to v0.49.0 (buildkit uses its removed interceptors; go-getter's
+  cloud deps would otherwise force 0.63) and `distribution/reference` v0.5.0 (the patched `docker/distribution`
+  needs `SplitHostname`, which reference 0.6 dropped).
+
+Reachable findings left (all trace through compose/buildkit/containerd library packages that this service links but
+only uses as a Docker client; it does not run a containerd/CRI/buildkit/moby daemon):
+
+| Module | Advisory | Fixed in | Title |
+|---|---|---|---|
+| `github.com/containerd/containerd` v1.7.27 | GO-2025-4100 | v1.7.29 | containerd affected by a local privilege escalation via wide permissions on |
+| `github.com/containerd/containerd` v1.7.27 | GO-2025-4108 | v1.7.29 | containerd CRI server: Host memory exhaustion through Attach goroutine leak |
+| `github.com/containerd/containerd` v1.7.27 | GO-2026-5378 | v1.7.32 | containerd user ID handling bypass allows runAsNonRoot evasion in |
+| `github.com/containerd/containerd` v1.7.27 | GO-2026-5475 | v1.7.33 | containerd image-triggered runtime DoS via unbounded group parsing in |
+| `github.com/containerd/containerd` v1.7.27 | GO-2026-5758 | v1.7.33 | containerd CRI — image-config `LABEL` flows to restart-monitor `binary://` |
+| `github.com/containerd/containerd` v1.7.27 | GO-2026-6444 | v1.7.35 | containerd: CRI ExecSync Goroutine Leak Leads to Node-Level Denial of |
+| `github.com/containerd/containerd` v1.7.27 | GO-2026-6597 | v1.7.36 | Containerd has image-pull DoS via crafted OCI index graph amplification in |
+| `github.com/containerd/containerd` v1.7.27 | GO-2026-6796 | v1.7.35 | containerd: Unpack DoS via repeated opaque whiteouts in |
+| `github.com/docker/buildx` v0.12.0 | GO-2025-3527 | v0.21.3 | buildx allows a possible credential leakage to telemetry endpoint in |
+| `github.com/docker/compose/v2` v2.23.3 | GO-2025-4077 | v2.40.2 | Docker Compose Vulnerable to Path Traversal via OCI Artifact Layer |
+| `github.com/docker/docker` v24.0.9+incompatible | GO-2025-3829 | v25.0.13+incompatible | Moby firewalld reload removes bridge network isolation in |
+| `github.com/mholt/archiver/v3` v3.5.1 | GO-2024-2698 | no fix | Archiver Path Traversal vulnerability in github.com/mholt/archiver |
+| `github.com/mholt/archiver/v3` v3.5.1 | GO-2025-3605 | no fix | Vulnerable to Path Traversal via Crafted ZIP File in |
+| `github.com/moby/buildkit` v0.13.0-beta1.0.20231023114302-d5c1d785b042 | GO-2026-4858 | v0.28.1 | BuildKit's Malicious frontend can cause file escape outside of storage root |
+| `github.com/moby/buildkit` v0.13.0-beta1.0.20231023114302-d5c1d785b042 | GO-2026-4859 | v0.28.1 | BuildKit Git URL subdir component can cause access to restricted files in |
+| `github.com/moby/buildkit` v0.13.0-beta1.0.20231023114302-d5c1d785b042 | GO-2026-6255 | v0.31.1 | BuildKit: Custom frontend could bypass Seccomp/AppArmor in |
+| `github.com/nwaples/rardecode` v1.1.3 | GO-2025-4020 | no fix | DoS risk due to unrestricted RAR dictionary sizes in |
+Not reachable at symbol level but still in the module graph (fix blocked by the same stack):
+docker/docker (GO-2024-3005, GO-2026-7067 and daemon-side advisories with no fix), docker/cli GO-2026-4610 (Windows only),
+docker/distribution GO-2026-6778 is fixed. `archiver/v3` and `rardecode` have no upstream fix (pulled in by CasaOS-Common's file utils).
+To clear the list: port the compose code to compose-go v2 and compose >= 2.40.2, which brings cli 29, docker 28+, buildkit >= 0.31.
+
+## Report-only (not changed in this release)
+- Terminal WebSocket (`route/v1/docker.go`): accepts the JWT as `?token=` in the URL (token ends up in logs/history) and
+  uses `CheckOrigin: true`, so any web page can open it from a browser that has a token.
+- go-getter (`pkg/utils/downloadHelper`) fetches the app store URL with every scheme go-getter supports (git, file, s3, gcs, http...);
+  a user-supplied store URL is not restricted to https.
+- Event publishing to the message bus goes over its local socket (`/tmp/message-bus.sock` in the hardening notes) and is not authenticated; any local process can publish.
+- The v1 JWT lookup also accepts `?token=` for all v1 routes.
+
+## Build
+`release/build.sh` (see header) builds `linux-amd64-casaos-app-management-v1.3.3.tar.gz` with the upstream layout. The binaries are
+not UPX-packed (about 89 MB instead of 14 MB). `codegen/` is generated at build time with oapi-codegen v1.12.4;
+the message bus spec is pinned to MessageBus v0.4.4-3-alpha2 with a checksum (upstream pulled the moving `main`).

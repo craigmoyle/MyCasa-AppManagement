@@ -52,6 +52,33 @@ var (
 	}
 )
 
+// image update properties
+var (
+	PropertyTypeUpdateImageName = message_bus.PropertyType{
+		Name:        "image:name",
+		Description: utils.Ptr("image reference as configured in the app"),
+		Example:     utils.Ptr("linuxserver/syncthing:1.29.7"),
+	}
+
+	PropertyTypeImageCurrent = message_bus.PropertyType{
+		Name:        "image:current",
+		Description: utils.Ptr("tag (image:kind=tag) or short digest (image:kind=digest) the app runs"),
+		Example:     utils.Ptr("1.29.7"),
+	}
+
+	PropertyTypeImageLatest = message_bus.PropertyType{
+		Name:        "image:latest",
+		Description: utils.Ptr("newer tag (image:kind=tag) or short digest (image:kind=digest) found in the registry"),
+		Example:     utils.Ptr("1.30.1"),
+	}
+
+	PropertyTypeImageKind = message_bus.PropertyType{
+		Name:        "image:kind",
+		Description: utils.Ptr("`digest`: same tag, rebuilt image. `tag`: a newer version tag exists"),
+		Example:     utils.Ptr("digest"),
+	}
+)
+
 // container properties
 var (
 	PropertyTypeContainerID = message_bus.PropertyType{
@@ -93,6 +120,7 @@ var EventTypes = []message_bus.EventType{
 	EventTypeAppStartBegin, EventTypeAppStartEnd, EventTypeAppStartError,
 	EventTypeAppStopBegin, EventTypeAppStopEnd, EventTypeAppStopError,
 	EventTypeAppRestartBegin, EventTypeAppRestartEnd, EventTypeAppRestartError,
+	EventTypeAppImageUpdateAvailable,
 
 	// image
 	EventTypeImagePullBegin, EventTypeImagePullProgress, EventTypeImagePullEnd, EventTypeImagePullError,
@@ -213,6 +241,20 @@ var (
 		Name:     "app:update-error",
 		PropertyTypeList: []message_bus.PropertyType{
 			PropertyTypeMessage,
+		},
+	}
+
+	// emitted at most once per (app, image, latest digest-or-tag)
+	EventTypeAppImageUpdateAvailable = message_bus.EventType{
+		SourceID: AppManagementServiceName,
+		Name:     "app:image-update-available",
+		PropertyTypeList: []message_bus.PropertyType{
+			PropertyTypeAppName,
+			PropertyTypeAppTitle,
+			PropertyTypeUpdateImageName,
+			PropertyTypeImageCurrent,
+			PropertyTypeImageLatest,
+			PropertyTypeImageKind,
 		},
 	}
 
