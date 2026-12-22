@@ -1,4 +1,8 @@
-# Release notes: CasaOS-AppManagement v1.3.4: image update awareness
+# MyCasa-AppManagement: release and design notes
+
+Known issues, limits and design notes for the fork. Newest release first.
+
+# v1.3.4: image update awareness
 
 Adds a background checker that tells you when a newer Docker image exists for the apps you run. It only looks
 (anonymous registry requests); it never pulls, recreates or edits anything.
@@ -87,7 +91,7 @@ default insecure-registry rule. Any other plain-HTTP or self-signed registry is 
 Docker Hub anonymous limits: HEAD manifest requests do not count as pulls; `tags/list` is rate limited (~1500/min seen). Many
 apps with different repositories cost 2-3 requests per repository per run.
 
-# Release notes: CasaOS-AppManagement v1.3.3 (security rebuild of v0.4.10-alpha2)
+# v1.3.3: dependency uplift (security rebuild of v0.4.10-alpha2)
 
 Base: upstream tag `v0.4.10-alpha2` (what the CasaOS installer ships). Built with Go 1.26.12, amd64 only.
 Version `v1.3.3` is the next patch above upstream's highest tag (`v1.3.2-alpha2`).
@@ -152,7 +156,7 @@ To clear the list: port the compose code to compose-go v2 and compose >= 2.40.2,
   uses `CheckOrigin: true`, so any web page can open it from a browser that has a token.
 - go-getter (`pkg/utils/downloadHelper`) fetches the app store URL with every scheme go-getter supports (git, file, s3, gcs, http...);
   a user-supplied store URL is not restricted to https.
-- Event publishing to the message bus goes over its local socket (`/tmp/message-bus.sock` in the hardening notes) and is not authenticated; any local process can publish.
+- Event publishing to the message bus goes over its local socket (`/tmp/message-bus.sock`) and is not authenticated; any local process can publish.
 - The v1 JWT lookup also accepts `?token=` for all v1 routes.
 
 ## Build
