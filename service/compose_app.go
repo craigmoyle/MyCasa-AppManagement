@@ -215,9 +215,6 @@ func (a *ComposeApp) Update(ctx context.Context, tags map[string]string) error {
 		a.App(name).Image = image // present: the service lists were checked above
 	}
 
-	// the code is need by stable diffusion.
-	removeRuntime(a)
-
 	newComposeYAML, err := GenerateYAMLFromComposeApp(*a)
 	if err != nil {
 		return err
@@ -374,8 +371,12 @@ func (a *ComposeApp) Pull(ctx context.Context, mustPull bool) error {
 }
 
 func (a *ComposeApp) injectEnvVariableToComposeApp() {
-	for _, service := range a.Services {
+	for i := range a.Services {
+		service := &a.Services[i]
 		for k, v := range config.Global {
+			if service.Environment == nil {
+				service.Environment = types.MappingWithEquals{}
+			}
 			// if there is same name var declared in environment in compose yaml
 			// we should not reassign a value to it.
 			if service.Environment[k] == nil {
@@ -385,53 +386,10 @@ func (a *ComposeApp) injectEnvVariableToComposeApp() {
 	}
 }
 
-func (a *ComposeApp) Up(ctx context.Context, service api.Service) error {
-	a.injectEnvVariableToComposeApp()
-
-	if err := service.Up(ctx, (*codegen.ComposeApp)(a), api.UpOptions{
-		Start: api.StartOptions{
-			CascadeStop: true,
-			Wait:        true,
-		},
-	}); err != nil {
-		logger.Error("failed to start original compose app", zap.Error(err), zap.String("name", a.Name))
-		return err
-	}
-	return nil
-}
-
+// UpWithCheckRequire brings the whole project up and reports a failure as a container start error.
 func (a *ComposeApp) UpWithCheckRequire(ctx context.Context, service api.Service) error {
-	// prepare source path for volumes if not exist
-	for i, app := range a.Services {
-		for _, volume := range app.Volumes {
-			if _, ok := a.Volumes[volume.Source]; ok {
-				// this is a internal volume, so skip.
-				continue
-			}
-
-			path := volume.Source
-			if err := file.IsNotExistMkDir(path); err != nil {
-				go PublishEventWrapper(ctx, common.EventTypeContainerStartError, map[string]string{
-					common.PropertyTypeMessage.Name: err.Error(),
-				})
-				return err
-			}
-		}
-
-		// check if each required device exists
-		deviceMapFiltered := []string{}
-		for _, deviceMap := range app.Devices {
-			devicePath := strings.SplitN(deviceMap, ":", 2)[0]
-			if file.CheckNotExist(devicePath) {
-				logger.Info("device not found", zap.String("device", devicePath))
-				continue
-			}
-			deviceMapFiltered = append(deviceMapFiltered, deviceMap)
-		}
-		a.Services[i].Devices = deviceMapFiltered
-	}
-
-	if err := a.Up(ctx, service); err != nil {
+	if err := a.Up(ctx, service, api.CreateOptions{}); err != nil {
+		logger.Error("failed to start compose app", zap.Error(err), zap.String("name", a.Name))
 		go PublishEventWrapper(ctx, common.EventTypeContainerStartError, map[string]string{
 			common.PropertyTypeMessage.Name: err.Error(),
 		})
@@ -440,7 +398,9 @@ func (a *ComposeApp) UpWithCheckRequire(ctx context.Context, service api.Service
 	return nil
 }
 
-func (a *ComposeApp) PullAndApply(ctx context.Context, newComposeYAML []byte, mustPull bool) error {
+// PullAndApply writes the new compose file, pulls and brings the project up. On failure the previous file, images and
+// containers come back.
+func (a *ComposeApp) PullAndApply(ctx context.Context, newComposeYAML []byte, mustPull bool) (err error) {
 	// backup current compose file
 	currentComposeFile := a.ComposeFiles[0]
 
@@ -456,6 +416,11 @@ func (a *ComposeApp) PullAndApply(ctx context.Context, newComposeYAML []byte, mu
 	}
 	defer dockerClient.Close()
 
+	previous, err := recordPrevious(ctx, dockerClient, a.Name)
+	if err != nil {
+		return err
+	}
+
 	success, upAttempted := false, false
 
 	defer func() {
@@ -463,23 +428,26 @@ func (a *ComposeApp) PullAndApply(ctx context.Context, newComposeYAML []byte, mu
 			return
 		}
 
-		if err := file.CopySingleFile(backupComposeFile, currentComposeFile, ""); err != nil {
-			logger.Error("failed to restore original compose file", zap.Error(err), zap.String("src", backupComposeFile), zap.String("dst", currentComposeFile))
+		if copyErr := file.CopySingleFile(backupComposeFile, currentComposeFile, ""); copyErr != nil {
+			logger.Error("failed to restore original compose file", zap.Error(copyErr), zap.String("src", backupComposeFile), zap.String("dst", currentComposeFile))
+			err = fmt.Errorf("%w. The previous compose file could NOT be restored: %v", err, copyErr)
 			return
 		}
 
-		if !upAttempted {
-			return // the containers were not touched
+		if !upAttempted { // the containers were not touched
+			if imageErr := previous.restoreImages(ctx, dockerClient); imageErr != nil {
+				logger.Error("failed to restore image names", zap.Error(imageErr), zap.String("name", a.Name))
+			}
+			return
 		}
 
 		// reload: Update() changes the images of `a` before applying, so `a` is no longer the old app
-		oldComposeApp, err := LoadComposeAppFromConfigFile(a.Name, currentComposeFile)
-		if err == nil {
-			err = oldComposeApp.UpWithCheckRequire(ctx, service)
+		oldComposeApp, loadErr := LoadComposeAppFromConfigFile(a.Name, currentComposeFile)
+		if loadErr != nil {
+			err = fmt.Errorf("%w. The previous version could NOT be restored: %v", err, loadErr)
+			return
 		}
-		if err != nil {
-			logger.Error("failed to start original compose app", zap.Error(err), zap.String("name", a.Name))
-		}
+		err = previous.restore(ctx, service, dockerClient, oldComposeApp, api.CreateOptions{}, err)
 	}()
 
 	// save new compose file
@@ -510,11 +478,6 @@ func (a *ComposeApp) PullAndApply(ctx context.Context, newComposeYAML []byte, mu
 	return nil
 }
 
-func (a *ComposeApp) Create(ctx context.Context, options api.CreateOptions, service api.Service) error {
-	a.injectEnvVariableToComposeApp()
-	return service.Create(ctx, (*codegen.ComposeApp)(a), api.CreateOptions{})
-}
-
 func (a *ComposeApp) PullAndInstall(ctx context.Context) error {
 	service, dockerClient, err := apiService()
 	if err != nil {
@@ -532,36 +495,6 @@ func (a *ComposeApp) PullAndInstall(ctx context.Context) error {
 		go PublishEventWrapper(ctx, common.EventTypeContainerCreateBegin, nil)
 
 		defer PublishEventWrapper(ctx, common.EventTypeContainerCreateEnd, nil)
-
-		for i, app := range a.Services {
-			// prepare source path for volumes if not exist
-			for _, volume := range app.Volumes {
-				if _, ok := a.Volumes[volume.Source]; ok {
-					// this is a internal volume, so skip.
-					continue
-				}
-
-				path := volume.Source
-				if err := file.IsNotExistMkDir(path); err != nil {
-					go PublishEventWrapper(ctx, common.EventTypeContainerCreateError, map[string]string{
-						common.PropertyTypeMessage.Name: err.Error(),
-					})
-					return err
-				}
-			}
-
-			// check if each required device exists
-			deviceMapFiltered := []string{}
-			for _, deviceMap := range app.Devices {
-				devicePath := strings.SplitN(deviceMap, ":", 2)[0]
-				if file.CheckNotExist(devicePath) {
-					logger.Info("device not found", zap.String("device", devicePath))
-					continue
-				}
-				deviceMapFiltered = append(deviceMapFiltered, deviceMap)
-			}
-			a.Services[i].Devices = deviceMapFiltered
-		}
 
 		if err := a.Create(ctx, api.CreateOptions{}, service); err != nil {
 			go PublishEventWrapper(ctx, common.EventTypeContainerCreateError, map[string]string{

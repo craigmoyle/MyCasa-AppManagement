@@ -654,52 +654,55 @@ func (ds *dockerService) RecreateContainer(ctx context.Context, id string, pull 
 		}
 		return nil
 	}(); err != nil {
-		// if failed to start new container and old container was running...
-		if containerInfo.State.Running {
-			// start the old container
-			if err := func() error {
-				go PublishEventWrapper(ctx, common.EventTypeContainerStartBegin, map[string]string{
-					common.PropertyTypeContainerID.Name: id,
-				})
+		// keep the old container: drop the new one and, if the old one was running, start it again
+		startErr := err
+		if err := func() error {
+			go PublishEventWrapper(ctx, common.EventTypeContainerRemoveBegin, map[string]string{
+				common.PropertyTypeContainerID.Name: newID,
+			})
 
-				defer PublishEventWrapper(ctx, common.EventTypeContainerStartEnd, map[string]string{
-					common.PropertyTypeContainerID.Name: id,
-				})
+			defer PublishEventWrapper(ctx, common.EventTypeContainerRemoveEnd, map[string]string{
+				common.PropertyTypeContainerID.Name: newID,
+			})
 
-				if err := docker.StartContainer(ctx, id); err != nil {
-					go PublishEventWrapper(ctx, common.EventTypeContainerStartError, map[string]string{
-						common.PropertyTypeContainerID.Name: id,
-						common.PropertyTypeMessage.Name:     err.Error(),
-					})
-					return err
-				}
-				return nil
-			}(); err != nil {
+			if err := docker.RemoveContainer(ctx, newID); err != nil {
+				go PublishEventWrapper(ctx, common.EventTypeContainerRemoveError, map[string]string{
+					common.PropertyTypeContainerID.Name: newID,
+					common.PropertyTypeMessage.Name:     err.Error(),
+				})
 				return err
 			}
-
-			// remove the new container
-			if err := func() error {
-				go PublishEventWrapper(ctx, common.EventTypeContainerRemoveBegin, map[string]string{
-					common.PropertyTypeContainerID.Name: newID,
-				})
-
-				defer PublishEventWrapper(ctx, common.EventTypeContainerRemoveEnd, map[string]string{
-					common.PropertyTypeContainerID.Name: newID,
-				})
-
-				if err := docker.RemoveContainer(ctx, newID); err != nil {
-					go PublishEventWrapper(ctx, common.EventTypeContainerRemoveError, map[string]string{
-						common.PropertyTypeContainerID.Name: newID,
-						common.PropertyTypeMessage.Name:     err.Error(),
-					})
-					return err
-				}
-				return nil
-			}(); err != nil {
-				return err
-			}
+			return nil
+		}(); err != nil {
+			logger.Error("failed to remove the new container", zap.Error(err), zap.String("containerID", newID))
 		}
+
+		if !containerInfo.State.Running {
+			return fmt.Errorf("%w. The previous container was kept", startErr)
+		}
+
+		if err := func() error {
+			go PublishEventWrapper(ctx, common.EventTypeContainerStartBegin, map[string]string{
+				common.PropertyTypeContainerID.Name: id,
+			})
+
+			defer PublishEventWrapper(ctx, common.EventTypeContainerStartEnd, map[string]string{
+				common.PropertyTypeContainerID.Name: id,
+			})
+
+			if err := docker.StartContainer(ctx, id); err != nil {
+				go PublishEventWrapper(ctx, common.EventTypeContainerStartError, map[string]string{
+					common.PropertyTypeContainerID.Name: id,
+					common.PropertyTypeMessage.Name:     err.Error(),
+				})
+				return err
+			}
+			return nil
+		}(); err != nil {
+			return fmt.Errorf("%w. The previous container could NOT be restarted: %v", startErr, err)
+		}
+
+		return fmt.Errorf("%w. The previous container was restored and is running", startErr)
 	}
 
 	// remove the old container if new container started successfully
