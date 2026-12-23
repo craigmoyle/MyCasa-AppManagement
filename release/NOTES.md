@@ -2,6 +2,49 @@
 
 Known issues, limits and design notes for the fork. Newest release first.
 
+# v1.3.8: a failed update brings the app back
+
+## What was wrong (seen on a real machine, reproduced with v1.3.7 on a replica)
+"Check then update" of a custom or non-newer-tag store app (`service/compose_update.go`, `pullAndRecreate`, since v1.3.4) called
+compose `Up` directly. Install and settings save drop `devices:` the host does not have; this path did not. Jellyfin's store
+compose lists Raspberry Pi devices (`/dev/vcsm`): the running container was removed, the new one could not start
+(`error gathering device information while adding custom device`), and nothing restored it. The checker then said "up to
+date" (the dead container has the new image).
+
+**An app already in that state:** open its Settings and press Save (this also works on v1.3.7).
+
+## What it does now
+- Containers are only created through `ComposeApp.Up` / `ComposeApp.Create` (`service/compose_prepare.go`), which prepare the
+  project in memory: missing devices dropped, missing bind directories made, NVIDIA runtime removed when configured, global
+  env added to CasaOS-managed apps. The compose file is not rewritten.
+- Callers: install (`Create`), settings save and store update (`PullAndApply`), custom update (`pullAndRecreate`), global
+  setting change (`UpWithCheckRequire`), and the restores. Start, stop and restart act on existing containers and create nothing.
+- Custom update, store update and settings save record the image ID each container runs before pulling. On failure the image
+  name is moved back to that ID, the previous containers are recreated, and the error (`app:update-error` /
+  `app:apply-changes-error`) says whether they are running, restored but stopped, restored on the new image, or not restored.
+  After that the checker reports the update as available again.
+- `PUT /v2/app_management/container/{id}` (legacy, not used by the UI's compose apps): a new container that failed to start
+  made it remove the old one too. The old one is kept.
+- Recreated containers keep their anonymous volumes (`Inherit`, as `docker compose up` does). Before, an image's `VOLUME`
+  that the compose file did not map got an empty volume on every update or save.
+- Anonymous and tmpfs volumes no longer fail install and settings save with `mkdir : no such file or directory`.
+- A plain compose app (no `x-casaos`) no longer gets global env vars on a global setting change or settings save.
+
+## Tested
+`service/compose_rollback_test.go` (fake Docker host; failed before the fix). Replica (Debian 12, Docker 29.10.2, local
+`registry:2`, app with `/dev/vcsm`): v1.3.7 leaves the container in Created; this build updates it, rolls a broken entrypoint
+back to the old image (custom update, settings save, stopped app, legacy recreate), keeps the compose file byte-identical and
+keeps anonymous volume data. Rollback checked on the containerd store and on classic overlay2.
+
+## Limits
+- A new image that starts and then crashes in a restart loop counts as started: no restore (compose behaviour).
+- The restore needs the old image still on the host (`docker image prune` during an update removes it); the error says so.
+- A missing device is dropped silently (logged): an unplugged USB stick at update time gives an app without it.
+- Global setting changes re-create every app and only log a failure; no restore there.
+- Install has no previous version to restore.
+- The `failed to publish event ... /tmp/message-bus.sock` lines are noise: MyCasa's message bus has no such socket, and the
+  event is then sent over HTTP.
+
 # v1.3.7: install keeps `$`; Settings save keeps values; a failed save or update is reported and undone
 
 ## Install no longer eats `$`
