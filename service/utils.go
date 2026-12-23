@@ -38,27 +38,44 @@ func GenerateYAMLFromComposeApp(compose ComposeApp) ([]byte, error) {
 
 var anyDollar = regexp.MustCompile(`\$\$|\$`)
 
-// GenerateYAMLFromSettings renders the compose file sent by the Settings page (parsed without interpolation).
-// `$$` is already escaped and stays; a lone `$` is literal. Outside `environment`, CasaOS variables ($AppID, $PUID...)
-// keep interpolating. Applying it twice changes nothing, so values cannot grow from one save to the next.
-func GenerateYAMLFromSettings(compose ComposeApp) ([]byte, error) {
+// a reference to a variable CasaOS fills in ($AppID, $PUID...), else a single `$`
+func storeVariableOrDollar() string {
 	names := "AppID"
 	for name := range baseInterpolationMap() {
 		names += "|" + name
 	}
-	storeDollar := regexp.MustCompile(`\$\$|\$\{(?:` + names + `)\}|\$(?:` + names + `)\b|\$`)
+	return `\$\{(?:` + names + `)\}|\$(?:` + names + `)\b|\$`
+}
+
+// GenerateYAMLFromInstall renders an install request, which was loaded WITH interpolation: every `$` left in a value is
+// literal (`$$` in the request), except a reference to a CasaOS variable, which is filled in on each load of the file.
+func GenerateYAMLFromInstall(compose ComposeApp) ([]byte, error) {
+	variableOrDollar := regexp.MustCompile(storeVariableOrDollar())
+
+	return marshalCompose(compose, func(_ bool, value string) string {
+		return variableOrDollar.ReplaceAllStringFunc(value, escapeLoneDollar)
+	})
+}
+
+func escapeLoneDollar(match string) string {
+	if match == "$" {
+		return "$$"
+	}
+	return match
+}
+
+// GenerateYAMLFromSettings renders the compose file sent by the Settings page (parsed without interpolation).
+// `$$` is already escaped and stays; a lone `$` is literal. Outside `environment`, CasaOS variables ($AppID, $PUID...)
+// keep interpolating. Applying it twice changes nothing, so values cannot grow from one save to the next.
+func GenerateYAMLFromSettings(compose ComposeApp) ([]byte, error) {
+	storeDollar := regexp.MustCompile(`\$\$|` + storeVariableOrDollar())
 
 	return marshalCompose(compose, func(isEnv bool, value string) string {
 		re := storeDollar
 		if isEnv {
 			re = anyDollar
 		}
-		return re.ReplaceAllStringFunc(value, func(match string) string {
-			if match == "$" {
-				return "$$"
-			}
-			return match
-		})
+		return re.ReplaceAllStringFunc(value, escapeLoneDollar)
 	})
 }
 

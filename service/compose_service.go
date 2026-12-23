@@ -11,7 +11,6 @@ import (
 	"github.com/IceWhaleTech/CasaOS-Common/utils/file"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
 	timeutils "github.com/IceWhaleTech/CasaOS-Common/utils/time"
-	"gopkg.in/yaml.v3"
 
 	"github.com/docker/cli/cli/command"
 	"github.com/docker/cli/cli/flags"
@@ -51,7 +50,7 @@ func (s *ComposeService) Install(ctx context.Context, composeApp *ComposeApp) er
 
 	logger.Info("installing compose app", zap.String("name", composeApp.Name))
 
-	composeYAMLInterpolated, err := yaml.Marshal(composeApp)
+	composeYAMLInterpolated, err := GenerateYAMLFromInstall(*composeApp)
 	if err != nil {
 		return err
 	}
