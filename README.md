@@ -6,10 +6,11 @@ App management service manages the CasaOS app lifecycle: installing, running, up
 
 ## Version
 
-v1.3.8, based on upstream tag `v0.4.10-alpha2` (reports 0.4.5 upstream; this build reports 1.3.8). Release: [v1.3.8](https://github.com/craigmoyle/MyCasa-AppManagement/releases/tag/v1.3.8); asset `linux-amd64-casaos-app-management-v1.3.8.tar.gz` (with a `.sha256` file next to it). Earlier releases: v1.3.7 (keeps `$` and values), v1.3.6 (request-log redaction), v1.3.5 (check-then-update never downgrades), v1.3.4 (image update awareness), v1.3.3 (the dependency uplift on its own).
+v1.3.9, based on upstream tag `v0.4.10-alpha2` (reports 0.4.5 upstream; this build reports 1.3.9). Release: [v1.3.9](https://github.com/craigmoyle/MyCasa-AppManagement/releases/tag/v1.3.9); asset `linux-amd64-casaos-app-management-v1.3.9.tar.gz` (with a `.sha256` file next to it). Earlier releases: v1.3.8 (a failed update brings the app back), v1.3.7 (keeps `$` and values), v1.3.6 (request-log redaction), v1.3.5 (check-then-update never downgrades), v1.3.4 (image update awareness), v1.3.3 (the dependency uplift on its own).
 
 ## What MyCasa changed
 
+- **A crash after the start is a failure (v1.3.9).** New containers are watched for 60 s after an update or settings save; a crash loop or non-zero exit is reported with the log lines, and nothing is rolled back because the new version has already run.
 - **A failed update no longer takes the app down (v1.3.8).** "Check then update" skips devices the host does not have, like install does, and if the new containers do not start the previous ones come back on the previous image.
 - **Settings and install keep your values (v1.3.7).** `$` is no longer doubled on Save or eaten on install, and a failed pull or `up` is reported and the previous compose file and containers come back. **Needs MyCasa-UI v0.4.31** (same release set).
 - **Request log (v1.3.6).** The request log no longer records the URL query, so the login token of the container terminal WebSocket (`?token=`) is not written to the journal; anything secret-looking left in a log line is redacted. Details in `release/NOTES.md`.

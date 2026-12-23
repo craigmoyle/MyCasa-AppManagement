@@ -14,13 +14,17 @@ import (
 
 // previousApp is what an app ran before a change, so that a failed change can be undone.
 type previousApp struct {
-	images  map[string]string // image name the containers were created from -> image ID they run
-	running bool
+	images   map[string]string        // image name the containers were created from -> image ID they run
+	services map[string]previousImage // the same, by service
+	ids      map[string]bool          // the containers that existed
+	running  bool
 }
+
+type previousImage struct{ name, id string }
 
 // recordPrevious must run BEFORE any pull: a pull moves the image name to the new image.
 func recordPrevious(ctx context.Context, docker client.APIClient, project string) (previousApp, error) {
-	previous := previousApp{images: map[string]string{}}
+	previous := previousApp{images: map[string]string{}, services: map[string]previousImage{}, ids: map[string]bool{}}
 
 	containers, err := docker.ContainerList(ctx, dockerTypes.ContainerListOptions{
 		All: true,
@@ -39,6 +43,8 @@ func recordPrevious(ctx context.Context, docker client.APIClient, project string
 			return previous, fmt.Errorf("could not record the running version, nothing was changed: %w", err)
 		}
 		previous.images[info.Config.Image] = info.Image
+		previous.services[c.Labels[api.ServiceLabel]] = previousImage{info.Config.Image, info.Image}
+		previous.ids[c.ID] = true
 		previous.running = previous.running || info.State.Running || info.State.Restarting
 	}
 
@@ -74,7 +80,9 @@ func (p previousApp) restore(ctx context.Context, service api.Service, docker cl
 
 	var err error
 	if p.running {
-		err = old.Up(ctx, service, create)
+		if err = old.Up(ctx, service, create); err == nil {
+			err = p.watch(ctx, docker, old.Name)
+		}
 	} else {
 		// the failed up may have started other services of a stopped app
 		create.Inherit = true
