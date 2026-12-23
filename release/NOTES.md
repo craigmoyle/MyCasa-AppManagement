@@ -2,7 +2,7 @@
 
 Known issues, limits and design notes for the fork. Newest release first.
 
-# Unreleased: install keeps `$`; Settings save keeps values; a failed save or update is reported and undone
+# v1.3.7: install keeps `$`; Settings save keeps values; a failed save or update is reported and undone
 
 ## Install no longer eats `$`
 - Install (Custom Install, Import, App Store) wrote the interpolated compose file without escaping, so the next load ate the
