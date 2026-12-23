@@ -79,8 +79,7 @@ func TestPullAndApply(t *testing.T) {
 				newAPIService, pullImage, imageExists = a, p, e
 			}(newAPIService, pullImage, imageExists)
 			newAPIService = func() (api.Service, client.APIClient, error) {
-				c, err := client.NewClientWithOpts()
-				return fake, c, err
+				return fake, oldHost(), nil // docker side: one running container, see compose_rollback_test.go
 			}
 			pullImage = tt.pull
 			imageExists = func(context.Context, string) bool { return tt.local }

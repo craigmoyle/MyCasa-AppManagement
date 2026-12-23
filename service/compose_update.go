@@ -161,7 +161,7 @@ func (a *ComposeApp) PlanUpdate(force bool) UpdatePlan {
 
 // UpdateImages updates a custom app: pulls the images of the given services and runs the equivalent of
 // `docker compose up -d`, which recreates only containers whose image (or config) changed. Volumes, ports,
-// environment and the compose file are left as they are. Runs asynchronously, like Update.
+// environment and the compose file are left as they are; if the new containers do not start, the previous ones return. Runs asynchronously, like Update.
 func (a *ComposeApp) UpdateImages(ctx context.Context, services []string) error {
 	if !MyService.AppStoreManagement().TryStartUpgrade(a.Name) {
 		return ErrAlreadyUpdating
@@ -185,7 +185,7 @@ func (a *ComposeApp) UpdateImages(ctx context.Context, services []string) error 
 		defer MyService.AppStoreManagement().FinishUpgrade(a.Name)
 
 		if err := a.pullAndRecreate(ctx, services); err != nil {
-			go PublishEventWrapper(ctx, common.EventTypeAppUpdateError, map[string]string{
+			PublishEventWrapper(ctx, common.EventTypeAppUpdateError, map[string]string{
 				common.PropertyTypeMessage.Name: err.Error(),
 			})
 
@@ -199,11 +199,21 @@ func (a *ComposeApp) UpdateImages(ctx context.Context, services []string) error 
 }
 
 func (a *ComposeApp) pullAndRecreate(ctx context.Context, services []string) error {
-	apiSvc, dockerClient, err := apiService()
+	apiSvc, dockerClient, err := newAPIService()
 	if err != nil {
 		return err
 	}
 	defer dockerClient.Close()
+
+	// fails here, not half-way: nothing has been touched yet
+	if err := a.prepare(); err != nil {
+		return err
+	}
+
+	previous, err := recordPrevious(ctx, dockerClient, a.Name)
+	if err != nil {
+		return err
+	}
 
 	for i, name := range services {
 		app := a.App(name)
@@ -236,7 +246,11 @@ func (a *ComposeApp) pullAndRecreate(ctx context.Context, services []string) err
 			}
 			return nil
 		}(); err != nil {
-			return err // nothing was recreated: the app keeps running on its current image
+			// nothing was recreated: the app keeps running; put back the names earlier pulls moved
+			if imageErr := previous.restoreImages(ctx, dockerClient); imageErr != nil {
+				logger.Error("failed to restore image names", zap.Error(imageErr), zap.String("name", a.Name))
+			}
+			return err
 		}
 	}
 
@@ -244,21 +258,14 @@ func (a *ComposeApp) pullAndRecreate(ctx context.Context, services []string) err
 
 	defer PublishEventWrapper(ctx, common.EventTypeContainerStartEnd, nil)
 
-	// Global env vars were injected when CasaOS installed the app; a plain compose app never had them.
-	if _, managed := a.Extensions[common.ComposeExtensionNameXCasaOS]; managed {
-		a.injectEnvVariableToComposeApp()
-	}
-
 	// Only the pulled services may be recreated: the others stay as they are even if their stored config hash
 	// differs (an app started by another compose version would otherwise be recreated as a whole).
-	if err := apiSvc.Up(ctx, (*codegen.ComposeApp)(a), api.UpOptions{
-		Create: api.CreateOptions{Services: services, Recreate: api.RecreateDiverged, RecreateDependencies: api.RecreateNever},
-		Start:  api.StartOptions{CascadeStop: true, Wait: true},
-	}); err != nil {
+	create := api.CreateOptions{Services: services, Recreate: api.RecreateDiverged, RecreateDependencies: api.RecreateNever}
+	if err := a.Up(ctx, apiSvc, create); err != nil {
 		go PublishEventWrapper(ctx, common.EventTypeContainerStartError, map[string]string{
 			common.PropertyTypeMessage.Name: err.Error(),
 		})
-		return err
+		return previous.restore(ctx, apiSvc, dockerClient, a, create, err)
 	}
 
 	return nil
