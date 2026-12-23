@@ -2,7 +2,15 @@
 
 Known issues, limits and design notes for the fork. Newest release first.
 
-# Unreleased: Settings save keeps values; a failed save or update is reported and undone
+# Unreleased: install keeps `$`; Settings save keeps values; a failed save or update is reported and undone
+
+## Install no longer eats `$`
+- Install (Custom Install, Import, App Store) wrote the interpolated compose file without escaping, so the next load ate the
+  `$`: `pa$word` became `pa`. Every `$` left after loading the request is now written `$$`, except a reference to a CasaOS
+  variable (`$AppID`, `$PUID`, `$PGID`, `$TZ`, `$DefaultUserName`, `$DefaultPassword`), which is still filled in.
+- Behaviour change: an API client that sends a reference to some other, unset variable (`$FOO`, `${FOO:-x}`) now gets the
+  literal text `$FOO` in the container; before, it got an empty value.
+- The form in MyCasa-UI must send a typed `$` as `$$` (its matching change).
 
 ## What was wrong (reproduced on a v0.4.24 release-set replica, AppManagement v1.3.6)
 - `$` doubled on every Settings save (`$VALUE` -> `$$$$VALUE` in the file after two, `$$VALUE` in the container). The Settings
@@ -41,8 +49,6 @@ Known issues, limits and design notes for the fork. Newest release first.
   your original.
 
 ## Limits
-- Install still loses `$` (reproduced: Custom Install `pa$word` -> `pa`, `pa$$word` -> `pa$word`). Edit it in Settings
-  afterwards. Not changed here.
 - Compose counts a restarting container as started, so a command that exits at once (with `restart: unless-stopped`) is not
   a failed `up`.
 - Restoring uses the images as they are on the host: if the failed save pulled a newer image for the same tag, the restored
