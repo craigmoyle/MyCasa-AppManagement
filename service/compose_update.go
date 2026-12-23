@@ -265,8 +265,11 @@ func (a *ComposeApp) pullAndRecreate(ctx context.Context, services []string) err
 		go PublishEventWrapper(ctx, common.EventTypeContainerStartError, map[string]string{
 			common.PropertyTypeMessage.Name: err.Error(),
 		})
+		if kept := previous.ranAndKept(ctx, dockerClient, a.Name, err); kept != nil {
+			return kept
+		}
 		return previous.restore(ctx, apiSvc, dockerClient, a, create, err)
 	}
 
-	return nil
+	return previous.keep(previous.watch(ctx, dockerClient, a.Name))
 }

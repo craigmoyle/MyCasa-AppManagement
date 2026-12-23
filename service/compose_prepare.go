@@ -52,7 +52,8 @@ func (a *ComposeApp) prepare() error {
 	return nil
 }
 
-// Up is `docker compose up -d --wait` on the prepared project. The zero CreateOptions means every service.
+// Up is `docker compose up -d` on the prepared project. The zero CreateOptions means every service. Not --wait: that
+// fails a one-shot service that exits 0. Callers that must know the app stayed up use previousApp.watch.
 func (a *ComposeApp) Up(ctx context.Context, service api.Service, create api.CreateOptions) error {
 	if err := a.prepare(); err != nil {
 		return err
@@ -62,7 +63,7 @@ func (a *ComposeApp) Up(ctx context.Context, service api.Service, create api.Cre
 
 	return service.Up(ctx, (*codegen.ComposeApp)(a), api.UpOptions{
 		Create: create,
-		Start:  api.StartOptions{CascadeStop: true, Wait: true},
+		Start:  api.StartOptions{CascadeStop: true},
 	})
 }
 

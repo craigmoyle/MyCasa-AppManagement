@@ -470,12 +470,16 @@ func (a *ComposeApp) PullAndApply(ctx context.Context, newComposeYAML []byte, mu
 
 	upAttempted = true
 	if err := newComposeApp.UpWithCheckRequire(ctx, service); err != nil {
+		if kept := previous.ranAndKept(ctx, dockerClient, a.Name, err); kept != nil {
+			success = true // the new version ran: its compose file and containers stay
+			return kept
+		}
 		return err
 	}
 
-	success = true
+	success = true // from here nothing is undone, see watch
 
-	return nil
+	return previous.keep(previous.watch(ctx, dockerClient, a.Name))
 }
 
 func (a *ComposeApp) PullAndInstall(ctx context.Context) error {

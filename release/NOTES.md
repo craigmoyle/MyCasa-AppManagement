@@ -2,6 +2,41 @@
 
 Known issues, limits and design notes for the fork. Newest release first.
 
+# v1.3.9: an app that starts and then crashes is a failed update
+
+## What was wrong
+v1.3.8 treated "started" as success: a new image that crashed in a restart loop, or exited a few seconds later, ended
+in a success message. Also, `up --wait` (compose 2.23.3) failed a one-shot service that exits 0 and that nothing waits
+for with `service_completed_successfully`, which v1.3.8 answered by rolling the update back.
+
+## What it does now (`service/compose_watch.go`)
+After a custom update, store update or settings save, the containers the change created are watched for **60 s**.
+Failure (`app:update-error` / `app:apply-changes-error` with service, exit code, restart count, three short log lines and
+the previous image):
+- exited with a non-zero code, or healthcheck `unhealthy`: at once;
+- at the end of the window: restarting, or restarted and the current run is younger than 30 s. So any crash loop with a
+  period under 60 s is caught, and one early restart followed by 30 s up is not.
+
+Success: exit 0 (one-shots), a healthcheck still `starting` (the watch extends to 5 min, then succeeds), and containers
+the change did not create (not judged). Compose no longer runs with `--wait`.
+
+**No rollback once the new version has run**: it may have migrated data. Compose file and containers stay as they are.
+The v1.3.8 restore remains for containers that never started. This includes failures compose itself reports after a
+container ran (a dependency that exits or is unhealthy), which v1.3.8 rolled back.
+
+## Limits
+- A crash after the window, or a loop with a period over 60 s, still reads as success.
+- A service that restarts until its database is ready and settles in the last 30 s is reported as failed (nothing is
+  changed by that report). `depends_on: condition: service_healthy` avoids it.
+- Stopping the app by hand during the window can be reported as a failure.
+- The restart count has no exit code if the container was never seen stopped between two looks (2 s apart).
+- A change that creates containers now takes at least 60 s to report success.
+- Install and global setting changes are not watched. Install still uses `--wait`, with the one-shot problem above.
+- Log lines have obvious `password=`/`token=`/URL credentials masked; this cannot catch every secret.
+
+## Tested
+`service/compose_watch_test.go` (failed before the fix).
+
 # v1.3.8: a failed update brings the app back
 
 ## What was wrong (seen on a real machine, reproduced with v1.3.7 on a replica)

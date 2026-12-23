@@ -30,6 +30,9 @@ type fakeHost struct {
 	ups      []string // image ID each up would create from
 	creates  []string
 	services []types.ServiceConfig // as last handed to up/create
+
+	after     []dockerTypes.ContainerJSON // the container the up creates: one state per poll
+	upOptions api.UpOptions
 }
 
 // fakeService is the compose side of fakeHost (compose's and docker's interfaces both have Events, so they cannot be one type).
@@ -39,6 +42,7 @@ type fakeService struct {
 }
 
 func (s fakeService) Up(ctx context.Context, p *types.Project, o api.UpOptions) error {
+	s.f.upOptions = o
 	return s.f.up(p)
 }
 
@@ -51,13 +55,24 @@ func (s fakeService) Stop(context.Context, string, api.StopOptions) error { retu
 func (f *fakeHost) Close() error { return nil }
 
 func (f *fakeHost) ContainerList(context.Context, dockerTypes.ContainerListOptions) ([]dockerTypes.Container, error) {
+	labels := map[string]string{api.ServiceLabel: "t"}
+	if len(f.ups) > 0 && len(f.after) > 0 {
+		return []dockerTypes.Container{{ID: "n1", Labels: labels}}, nil
+	}
 	if f.ran == "" {
 		return nil, nil
 	}
-	return []dockerTypes.Container{{ID: "c1"}}, nil
+	return []dockerTypes.Container{{ID: "c1", Labels: labels}}, nil
 }
 
-func (f *fakeHost) ContainerInspect(context.Context, string) (dockerTypes.ContainerJSON, error) {
+func (f *fakeHost) ContainerInspect(_ context.Context, id string) (dockerTypes.ContainerJSON, error) {
+	if id == "n1" {
+		c := f.after[0]
+		if len(f.after) > 1 {
+			f.after = f.after[1:]
+		}
+		return c, nil
+	}
 	return dockerTypes.ContainerJSON{
 		ContainerJSONBase: &dockerTypes.ContainerJSONBase{Image: f.ran, State: &dockerTypes.ContainerState{Running: f.running}},
 		Config:            &container.Config{Image: "r/app:latest"},
