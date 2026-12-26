@@ -59,12 +59,12 @@ func (a *AppManagement) RecreateContainerByID(ctx echo.Context, id codegen.Conta
 	eventProperties[common.PropertyTypeAppIcon.Name] = v1.AppIcon(container)
 
 	go func() {
-		go service.PublishEventWrapper(backgroundCtx, common.EventTypeAppUpdateBegin, nil)
+		service.PublishEventWrapper(backgroundCtx, common.EventTypeAppUpdateBegin, nil)
 
 		defer service.PublishEventWrapper(backgroundCtx, common.EventTypeAppUpdateEnd, nil)
 
 		if err := service.MyService.Docker().RecreateContainer(backgroundCtx, id, pullLatestImage, force); err != nil {
-			go service.PublishEventWrapper(backgroundCtx, common.EventTypeAppUpdateError, map[string]string{
+			service.PublishEventWrapper(backgroundCtx, common.EventTypeAppUpdateError, map[string]string{
 				common.PropertyTypeMessage.Name: err.Error(),
 			})
 			logger.Error("error when trying to recreate container", zap.Error(err), zap.String("containerID", string(id)), zap.Bool("pull", pullLatestImage))

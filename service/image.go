@@ -233,21 +233,25 @@ func pullImageProgress(ctx context.Context, out io.ReadCloser, notificationType 
 		currentImageFraction := float32(currentImage) / float32(totalImageNum)
 		progress := completedFraction * currentImageFraction * 100
 
-		// reduce the event send frequency
+		// reduce the event send frequency. Published from this goroutine: a late progress event would
+		// arrive after the app's -end and bring its dashboard card back.
 		throttler.ThrottleFunc(func() {
-			go func(progress int) {
-				// ensure progress is in [0, 100]
-				if progress < 0 {
-					progress = 0
-				}
-				if progress > 100 {
-					progress = 100
-				}
+			// ensure percent is in [0, 100]; NaN before the first layer converts to a negative int
+			percent := int(progress)
+			if percent < 0 {
+				percent = 0
+			}
+			if percent > 100 {
+				percent = 100
+			}
 
-				PublishEventWrapper(ctx, common.EventTypeAppInstallProgress, map[string]string{
-					common.PropertyTypeAppProgress.Name: fmt.Sprintf("%d", progress),
-				})
-			}(int(progress))
+			// bounded: a stuck message bus must not stall the pull
+			publishCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+
+			PublishEventWrapper(publishCtx, common.EventTypeAppInstallProgress, map[string]string{
+				common.PropertyTypeAppProgress.Name: fmt.Sprintf("%d", percent),
+			})
 		})
 	}
 
