@@ -2,6 +2,21 @@
 
 Known issues, limits and design notes for the fork. Newest release first.
 
+# v1.3.10: an app's events are published in order
+
+## What was wrong
+The dashboard card `Installing <App>` stayed after "Check then update". The cause is in MyCasa-UI (fixed in v0.4.32: it
+read `name` from `app:update-end`, this service sends `app:name`). Found while reading the publishing side: `-begin`,
+`-error` and pull progress were published from their own goroutines, so they could arrive after `-end`. A late progress
+event brings a closed card back. This race was read in the code and shown in a unit test, not seen on a machine.
+
+## What it does now
+The install, update, settings-save and container-recreate paths publish `-begin`, progress, `-error` and `-end` one after
+the other from one goroutine. A progress publish gives up after 5 s so a stuck message bus cannot stall a pull.
+
+## Tested
+`service/events_order_test.go` (failed before the fix).
+
 # v1.3.9: an app that starts and then crashes is a failed update
 
 ## What was wrong

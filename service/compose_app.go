@@ -233,7 +233,7 @@ func (a *ComposeApp) Update(ctx context.Context, tags map[string]string) error {
 	}
 
 	go func(ctx context.Context) {
-		go PublishEventWrapper(ctx, common.EventTypeAppUpdateBegin, nil)
+		PublishEventWrapper(ctx, common.EventTypeAppUpdateBegin, nil)
 
 		defer PublishEventWrapper(ctx, common.EventTypeAppUpdateEnd, nil)
 
@@ -629,7 +629,7 @@ func (a *ComposeApp) Apply(ctx context.Context, newComposeYAML []byte) error {
 	}
 
 	go func(ctx context.Context) {
-		go PublishEventWrapper(ctx, common.EventTypeAppApplyChangesBegin, nil)
+		PublishEventWrapper(ctx, common.EventTypeAppApplyChangesBegin, nil)
 
 		defer PublishEventWrapper(ctx, common.EventTypeAppApplyChangesEnd, nil)
 

@@ -2,7 +2,7 @@ package common
 
 const (
 	AppManagementServiceName = "app-management"
-	AppManagementVersion     = "1.3.9"
+	AppManagementVersion     = "1.3.10"
 
 	AppsDirectoryName = "Apps"
 

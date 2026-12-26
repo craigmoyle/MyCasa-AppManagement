@@ -94,12 +94,12 @@ func (s *ComposeService) Install(ctx context.Context, composeApp *ComposeApp) er
 			s.installationInProgress.Delete(composeApp.Name)
 		}()
 
-		go PublishEventWrapper(ctx, common.EventTypeAppInstallBegin, nil)
+		PublishEventWrapper(ctx, common.EventTypeAppInstallBegin, nil)
 
 		defer PublishEventWrapper(ctx, common.EventTypeAppInstallEnd, nil)
 
 		if err := composeApp.PullAndInstall(ctx); err != nil {
-			go PublishEventWrapper(ctx, common.EventTypeAppInstallError, map[string]string{
+			PublishEventWrapper(ctx, common.EventTypeAppInstallError, map[string]string{
 				common.PropertyTypeMessage.Name: err.Error(),
 			})
 

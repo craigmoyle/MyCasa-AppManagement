@@ -178,7 +178,7 @@ func (a *ComposeApp) UpdateImages(ctx context.Context, services []string) error 
 	}
 
 	go func(ctx context.Context) {
-		go PublishEventWrapper(ctx, common.EventTypeAppUpdateBegin, nil)
+		PublishEventWrapper(ctx, common.EventTypeAppUpdateBegin, nil)
 
 		defer PublishEventWrapper(ctx, common.EventTypeAppUpdateEnd, nil)
 

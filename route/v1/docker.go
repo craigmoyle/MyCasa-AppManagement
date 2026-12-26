@@ -189,12 +189,12 @@ func InstallApp(ctx echo.Context) error {
 	eventProperties[common.PropertyTypeImageName.Name] = imageName
 
 	go func() {
-		go service.PublishEventWrapper(httpCtx, common.EventTypeAppInstallBegin, nil)
+		service.PublishEventWrapper(httpCtx, common.EventTypeAppInstallBegin, nil)
 
 		defer service.PublishEventWrapper(httpCtx, common.EventTypeAppInstallEnd, nil)
 
 		if err := pullAndInstall(httpCtx, imageName, &m); err != nil {
-			go service.PublishEventWrapper(httpCtx, common.EventTypeAppInstallError, map[string]string{
+			service.PublishEventWrapper(httpCtx, common.EventTypeAppInstallError, map[string]string{
 				common.PropertyTypeMessage.Name: err.Error(),
 			})
 		}
