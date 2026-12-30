@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds linux-amd64-casaos-app-management-<version>.tar.gz with the same layout as the upstream release asset
-# (upstream: goreleaser, .goreleaser.yaml). amd64 only; binaries are not UPX-packed.
+# (upstream: goreleaser). amd64 only; binaries are not UPX-packed.
 # The asset holds casaos-app-management and appfile2compose (post-build hook upstream) plus the build/ tree.
 #
 # Local, reproducible build:
@@ -35,7 +35,7 @@ rm -rf dist && mkdir -p "dist/stage"
 cp -a build dist/stage/build
 mkdir -p dist/stage/build/sysroot/usr/bin
 
-# same flags as .goreleaser.yaml (static, musl/netgo/osusergo tags)
+# same flags as upstream's goreleaser config (static, musl/netgo/osusergo tags)
 FLAGS=(-trimpath -tags 'musl netgo osusergo' -ldflags "-s -w -extldflags '-static' -X main.commit=${COMMIT} -X main.date=${DATE}")
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build "${FLAGS[@]}" -o dist/stage/build/sysroot/usr/bin/casaos-app-management .
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build "${FLAGS[@]}" -o dist/stage/build/sysroot/usr/bin/appfile2compose ./cmd/appfile2compose
