@@ -1912,6 +1912,10 @@ components:
         image:
           type: string
           example: gitea/gitea:1
+        image_version:
+          description: org.opencontainers.image.version label of the running container
+          type: string
+          example: 1.22.3
         is_uncontrolled:
           type: boolean
           example: false
