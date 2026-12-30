@@ -52,6 +52,7 @@ func (a *AppManagement) GetAppGrid(ctx echo.Context) error {
 
 	// containers from compose apps
 	composeAppContainers := []codegen.ContainerSummary{}
+	imageVersions := map[string]*string{} // compose app name -> version of its main service
 	for _, app := range composeAppsWithStoreInfo {
 		composeApp := (service.ComposeApp)(*app.Compose)
 		containerLists, err := composeApp.Containers(ctx.Request().Context())
@@ -60,9 +61,19 @@ func (a *AppManagement) GetAppGrid(ctx echo.Context) error {
 			return nil
 		}
 
+		if app.StoreInfo != nil && app.StoreInfo.Main != nil {
+			for _, container := range containerLists[*app.StoreInfo.Main] {
+				imageVersions[composeApp.Name] = imageVersion(container.Labels)
+			}
+		}
+
 		for _, containcontainerList := range containerLists {
 			composeAppContainers = append(composeAppContainers, containcontainerList...)
 		}
+	}
+
+	for i := range v2AppGridItems {
+		v2AppGridItems[i].ImageVersion = imageVersions[*v2AppGridItems[i].Name]
 	}
 
 	containerAppGridItems := lo.FilterMap(*containers, func(app model.MyAppList, i int) (codegen.WebAppGridItem, bool) {
@@ -70,6 +81,8 @@ func (a *AppManagement) GetAppGrid(ctx echo.Context) error {
 			// already exists as compose app, skipping...
 			return codegen.WebAppGridItem{}, false
 		}
+
+		var version *string
 
 		// check if this is a replacement container for a compose app when applying new settings or updating.
 		//
@@ -80,6 +93,8 @@ func (a *AppManagement) GetAppGrid(ctx echo.Context) error {
 				logger.Error("failed to get container by name", zap.Error(err), zap.String("container", app.Name))
 				return codegen.WebAppGridItem{}, false
 			}
+
+			version = imageVersion(container.Labels)
 
 			// see recreateContainer() func from https://github.com/docker/compose/blob/v2/pkg/compose/convergence.go
 			if replaceLabel, ok := container.Labels[api.ContainerReplaceLabel]; ok {
@@ -100,6 +115,7 @@ func (a *AppManagement) GetAppGrid(ctx echo.Context) error {
 			logger.Error("failed to adapt web app grid item", zap.Error(err), zap.String("app", app.Name))
 			return codegen.WebAppGridItem{}, false
 		}
+		item.ImageVersion = version
 		return *item, true
 	})
 
@@ -154,8 +170,8 @@ func WebAppGridItemAdapterV2(composeAppWithStoreInfo *codegen.ComposeAppWithStor
 			if service.Name == *composeAppStoreInfo.Main {
 				mainApp = &composeApp.Services[i]
 				item.Image = &mainApp.Image // Hengxin needs this image property for some reason...
+				break
 			}
-			break
 		}
 	}
 
@@ -212,4 +228,12 @@ func WebAppGridItemAdapterContainer(container *model.MyAppList) (*codegen.WebApp
 	}
 
 	return item, nil
+}
+
+// imageVersion reads the version an image declares; Docker copies image labels onto the container.
+func imageVersion(labels map[string]string) *string {
+	if v := labels["org.opencontainers.image.version"]; v != "" {
+		return &v
+	}
+	return nil
 }
