@@ -2,6 +2,10 @@
 
 Known issues, limits and design notes for the fork. Newest release first.
 
+# v1.3.11: dependency update: gorilla/websocket 1
+
+Dependency update: gorilla/websocket 1.5.3 (GHSA-w67g-5rqw-f597). Unused upstream files removed. No behaviour change intended.
+
 # v1.3.10: an app's events are published in order
 
 ## What was wrong
