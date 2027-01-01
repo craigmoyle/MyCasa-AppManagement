@@ -4,22 +4,17 @@ credit: https://github.com/containrrr/watchtower
 package docker
 
 import (
-	"context"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/ioutil"
 	"net"
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/docker/distribution/manifest"
 	"github.com/docker/distribution/manifest/manifestlist"
-	"github.com/docker/distribution/manifest/schema1"
-	"github.com/docker/distribution/manifest/schema2"
 	v1 "github.com/opencontainers/image-spec/specs-go/v1"
 )
 
@@ -93,56 +88,6 @@ func GetDigest(url string, token string) (string, error) {
 		return "", fmt.Errorf("registry responded to head request with %q, auth: %q", res.Status, wwwAuthHeader)
 	}
 	return res.Header.Get(ContentDigestHeader), nil
-}
-
-func GetManifest(ctx context.Context, imageName string) (interface{}, string, error) {
-	token, url, err := tokenAndURL(imageName)
-	if err != nil {
-		return nil, "", err
-	}
-
-	req, _ := http.NewRequest(http.MethodGet, url, nil)
-	req = req.WithContext(ctx)
-	addDefaultHeaders(&req.Header, token)
-
-	res, err := httpClient().Do(req)
-	if err != nil {
-		return nil, "", err
-	}
-	defer res.Body.Close()
-
-	if res.StatusCode != http.StatusOK {
-		return nil, "", fmt.Errorf("registry responded to head request with %q", res.Status)
-	}
-
-	contentType := res.Header.Get("Content-Type")
-
-	buf, err := ioutil.ReadAll(res.Body)
-	if err != nil {
-		return nil, "", err
-	}
-
-	var baseManifest manifest.Versioned
-	if err := json.Unmarshal(buf, &baseManifest); err != nil {
-		return nil, contentType, fmt.Errorf("not a manifest content: %w", err)
-	}
-
-	manifest, ok := map[string]interface{}{
-		schema1.MediaTypeSignedManifest:    schema1.SignedManifest{},
-		schema2.MediaTypeManifest:          schema2.Manifest{},
-		manifestlist.MediaTypeManifestList: manifestlist.ManifestList{},
-		v1.MediaTypeImageIndex:             manifestlist.ManifestList{},
-	}[contentType]
-
-	if !ok {
-		return nil, contentType, fmt.Errorf("unknown content type: %s", contentType)
-	}
-
-	if err := json.Unmarshal(buf, &manifest); err != nil {
-		return nil, "", err
-	}
-
-	return manifest, contentType, nil
 }
 
 func tokenAndURL(imageName string) (string, string, error) {

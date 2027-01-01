@@ -49,9 +49,8 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      # pkg/docker TestGetManifest2 queries Docker Hub (live network, flaky): skipped here. Everything else runs with -race.
       - name: Test
-        run: go test -race -skip '^TestGetManifest2$' ./...
+        run: go test -race ./...
 
       # Pinned actionlint (the image bundles shellcheck, so run: scripts are checked too).
       - name: actionlint

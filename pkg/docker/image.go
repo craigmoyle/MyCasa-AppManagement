@@ -66,23 +66,3 @@ func ImageExists(ctx context.Context, imageName string) bool {
 	_, _, err = cli.ImageInspectWithRaw(ctx, imageName)
 	return err == nil
 }
-
-func HasNewImage(ctx context.Context, imageName string, currentImageID string) (bool, string, error) {
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
-	if err != nil {
-		return false, currentImageID, err
-	}
-	defer cli.Close()
-
-	newImageInfo, _, err := cli.ImageInspectWithRaw(ctx, imageName)
-	if err != nil {
-		return false, currentImageID, err
-	}
-
-	newImageID := newImageInfo.ID
-	if newImageID == currentImageID {
-		return false, currentImageID, nil
-	}
-
-	return true, newImageID, nil
-}

@@ -2,12 +2,10 @@ package v2_test
 
 import (
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/IceWhaleTech/CasaOS-AppManagement/codegen"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/common"
-	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/docker"
 	v2 "github.com/IceWhaleTech/CasaOS-AppManagement/route/v2"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/service"
 	"github.com/IceWhaleTech/CasaOS-Common/utils"
@@ -18,12 +16,6 @@ import (
 
 func TestWebAppGridItemAdapter(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction("go.opencensus.io/stats/view.(*worker).start")) // https://github.com/census-instrumentation/opencensus-go/issues/1191
-
-	defer func() {
-		// workaround due to https://github.com/patrickmn/go-cache/issues/166
-		docker.Cache = nil
-		runtime.GC()
-	}()
 
 	storeRoot := t.TempDir()
 
