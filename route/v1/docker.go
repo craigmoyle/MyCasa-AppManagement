@@ -174,7 +174,7 @@ func UpdateSetting(ctx echo.Context) error {
 		return ctx.JSON(http.StatusInternalServerError, modelCommon.Result{Success: common_err.SERVICE_ERROR, Message: err.Error()})
 	}
 
-	if err := service.MyService.Docker().RemoveContainer(id, true); err != nil {
+	if err := service.MyService.Docker().RemoveContainer(id); err != nil {
 		return ctx.JSON(http.StatusInternalServerError, modelCommon.Result{Success: common_err.SERVICE_ERROR, Message: err.Error()})
 	}
 
@@ -291,7 +291,7 @@ func uninstall(ctx context.Context, container *types.ContainerJSON, isDelete boo
 
 		defer service.PublishEventWrapper(ctx, common.EventTypeContainerRemoveEnd, nil)
 
-		if err := service.MyService.Docker().RemoveContainer(container.ID, false); err != nil {
+		if err := service.MyService.Docker().RemoveContainer(container.ID); err != nil {
 			go service.PublishEventWrapper(ctx, common.EventTypeContainerRemoveError, map[string]string{
 				common.PropertyTypeMessage.Name: err.Error(),
 			})

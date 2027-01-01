@@ -60,7 +60,7 @@ type DockerService interface {
 	GetContainerByName(name string) (*types.Container, error)
 	GetContainerStats() []model.DockerStatsModel
 	RecreateContainer(ctx context.Context, id string, pull bool, force bool) error
-	RemoveContainer(name string, update bool) error
+	RemoveContainer(name string) error
 	RenameContainer(name, id string) (err error)
 	StartContainer(name string) error
 	StopContainer(id string) error
@@ -751,22 +751,9 @@ func (ds *dockerService) RecreateContainer(ctx context.Context, id string, pull 
 }
 
 // 删除容器
-func (ds *dockerService) RemoveContainer(name string, update bool) error {
+func (ds *dockerService) RemoveContainer(name string) error {
 	ctx := context.Background()
-	if err := docker.RemoveContainer(ctx, name); err != nil {
-		return err
-	}
-
-	if update {
-		return nil
-	}
-
-	// 路径处理
-	if path := docker.GetDir(name, "/config"); !file.CheckNotExist(path) {
-		return file.RMDir(path)
-	}
-
-	return nil
+	return docker.RemoveContainer(ctx, name)
 }
 
 // 停止镜像

@@ -563,7 +563,7 @@ func (a *ComposeApp) Uninstall(ctx context.Context, deleteConfigFolder bool) err
 	if err := service.Down(ctx, a.Name, api.DownOptions{
 		RemoveOrphans: true,
 		Images:        "all",
-		Volumes:       true,
+		Volumes:       deleteConfigFolder, // named volumes are the app's data too
 	}); err != nil {
 		go PublishEventWrapper(ctx, common.EventTypeImageRemoveError, map[string]string{
 			common.PropertyTypeMessage.Name: err.Error(),
@@ -572,32 +572,57 @@ func (a *ComposeApp) Uninstall(ctx context.Context, deleteConfigFolder bool) err
 		return err
 	}
 
-	if err := file.RMDir(a.WorkingDir); err != nil {
-		go PublishEventWrapper(ctx, common.EventTypeImageRemoveError, map[string]string{
-			common.PropertyTypeMessage.Name: err.Error(),
-		})
+	if isInside(a.WorkingDir, config.AppInfo.AppsPath) {
+		if err := file.RMDir(a.WorkingDir); err != nil {
+			go PublishEventWrapper(ctx, common.EventTypeImageRemoveError, map[string]string{
+				common.PropertyTypeMessage.Name: err.Error(),
+			})
+		}
 	}
 
 	if !deleteConfigFolder {
 		return nil
 	}
 
-	for _, app := range a.Services {
-		for _, volume := range app.Volumes {
-			if strings.Contains(volume.Source, a.Name) {
-				path := filepath.Join(strings.Split(volume.Source, a.Name)[0], a.Name)
-				if err := file.RMDir(path); err != nil {
-					logger.Error("failed to remove compose app config folder", zap.Error(err), zap.String("path", path))
+	if path := a.configFolder(); path != "" {
+		if err := file.RMDir(path); err != nil {
+			logger.Error("failed to remove compose app config folder", zap.Error(err), zap.String("path", path))
 
-					go PublishEventWrapper(ctx, common.EventTypeImageRemoveError, map[string]string{
-						common.PropertyTypeMessage.Name: err.Error(),
-					})
-				}
-			}
+			go PublishEventWrapper(ctx, common.EventTypeImageRemoveError, map[string]string{
+				common.PropertyTypeMessage.Name: err.Error(),
+			})
 		}
 	}
 
 	return nil
+}
+
+// appDataRoot is where apps keep their settings. Uninstalling deletes no bind folder outside it.
+const appDataRoot = "/DATA/AppData"
+
+// configFolder is the folder an uninstall may delete: <appDataRoot>/<app name>, if the app mounts something in it.
+func (a *ComposeApp) configFolder() string {
+	if a.Name == "" {
+		return ""
+	}
+
+	own := filepath.Join(appDataRoot, a.Name)
+	for _, app := range a.Services {
+		for _, volume := range app.Volumes {
+			source := filepath.Clean(volume.Source)
+			if volume.Type == types.VolumeTypeBind && (source == own || isInside(source, own)) {
+				return own
+			}
+		}
+	}
+
+	return ""
+}
+
+// isInside reports whether path is strictly below dir.
+func isInside(path, dir string) bool {
+	relative, err := filepath.Rel(dir, filepath.Clean(path))
+	return err == nil && relative != "." && relative != ".." && !strings.HasPrefix(relative, "../")
 }
 
 func (a *ComposeApp) Apply(ctx context.Context, newComposeYAML []byte) error {
