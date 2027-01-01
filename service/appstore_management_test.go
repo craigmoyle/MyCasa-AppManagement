@@ -3,7 +3,6 @@ package service_test
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -22,12 +21,6 @@ import (
 
 func TestAppStoreList(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction(topFunc1), goleak.IgnoreTopFunction(pollFunc1), goleak.IgnoreTopFunction(httpFunc1)) // https://github.com/census-instrumentation/opencensus-go/issues/1191
-
-	defer func() {
-		// workaround due to https://github.com/patrickmn/go-cache/issues/166
-		docker.Cache = nil
-		runtime.GC()
-	}()
 
 	logger.LogInitConsoleOnly()
 
@@ -89,12 +82,6 @@ func TestAppStoreList(t *testing.T) {
 
 func TestIsUpgradable(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction(topFunc1), goleak.IgnoreTopFunction(pollFunc1), goleak.IgnoreTopFunction(httpFunc1)) // https://github.com/census-instrumentation/opencensus-go/issues/1191
-
-	defer func() {
-		// workaround due to https://github.com/patrickmn/go-cache/issues/166
-		docker.Cache = nil
-		runtime.GC()
-	}()
 
 	logger.LogInitConsoleOnly()
 

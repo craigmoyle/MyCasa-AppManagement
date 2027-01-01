@@ -6,12 +6,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/IceWhaleTech/CasaOS-AppManagement/common"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/config"
-	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/docker"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/service"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/file"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
@@ -23,12 +21,6 @@ import (
 func TestGetComposeApp(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction(topFunc1), goleak.IgnoreTopFunction(pollFunc1), goleak.IgnoreTopFunction(httpFunc1)) // https://github.com/census-instrumentation/opencensus-go/issues/1191
 	logger.LogInitConsoleOnly()
-
-	defer func() {
-		// workaround due to https://github.com/patrickmn/go-cache/issues/166
-		docker.Cache = nil
-		runtime.GC()
-	}()
 
 	appStorePath, err := os.MkdirTemp("", "appstore")
 	assert.NilError(t, err)
@@ -53,12 +45,6 @@ func TestGetComposeApp(t *testing.T) {
 
 func TestGetApp(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction(topFunc1), goleak.IgnoreTopFunction(pollFunc1), goleak.IgnoreTopFunction(httpFunc1)) // https://github.com/census-instrumentation/opencensus-go/issues/1191
-
-	defer func() {
-		// workaround due to https://github.com/patrickmn/go-cache/issues/166
-		docker.Cache = nil
-		runtime.GC()
-	}()
 
 	logger.LogInitConsoleOnly()
 
@@ -131,12 +117,6 @@ func TestSkipUpdateCatalog(t *testing.T) {
 func TestWorkDir(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction(topFunc1), goleak.IgnoreTopFunction(pollFunc1), goleak.IgnoreTopFunction(httpFunc1)) // https://github.com/census-instrumentation/opencensus-go/issues/1191
 
-	defer func() {
-		// workaround due to https://github.com/patrickmn/go-cache/issues/166
-		docker.Cache = nil
-		runtime.GC()
-	}()
-
 	// test for http
 	hostport := "localhost:8080"
 	appStore, err := service.AppStoreByURL("http://" + hostport)
@@ -168,12 +148,6 @@ func TestWorkDir(t *testing.T) {
 func TestStoreRoot(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction(topFunc1), goleak.IgnoreTopFunction(pollFunc1), goleak.IgnoreTopFunction(httpFunc1)) // https://github.com/census-instrumentation/opencensus-go/issues/1191
 
-	defer func() {
-		// workaround due to https://github.com/patrickmn/go-cache/issues/166
-		docker.Cache = nil
-		runtime.GC()
-	}()
-
 	workdir := t.TempDir()
 
 	expectedStoreRoot := filepath.Join(workdir, "github.com", "IceWhaleTech", "CasaOS-AppStore", "main")
@@ -188,12 +162,6 @@ func TestStoreRoot(t *testing.T) {
 
 func TestLoadCategoryList(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction(topFunc1), goleak.IgnoreTopFunction(pollFunc1), goleak.IgnoreTopFunction(httpFunc1)) // https://github.com/census-instrumentation/opencensus-go/issues/1191
-
-	defer func() {
-		// workaround due to https://github.com/patrickmn/go-cache/issues/166
-		docker.Cache = nil
-		runtime.GC()
-	}()
 
 	logger.LogInitConsoleOnly()
 
@@ -227,12 +195,6 @@ func TestLoadCategoryList(t *testing.T) {
 func TestLoadRecommend(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction(topFunc1), goleak.IgnoreTopFunction(pollFunc1), goleak.IgnoreTopFunction(httpFunc1)) // https://github.com/census-instrumentation/opencensus-go/issues/1191
 
-	defer func() {
-		// workaround due to https://github.com/patrickmn/go-cache/issues/166
-		docker.Cache = nil
-		runtime.GC()
-	}()
-
 	logger.LogInitConsoleOnly()
 
 	storeRoot := t.TempDir()
@@ -262,12 +224,6 @@ func TestLoadRecommend(t *testing.T) {
 
 func TestBuildCatalog(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction(topFunc1), goleak.IgnoreTopFunction(pollFunc1), goleak.IgnoreTopFunction(httpFunc1)) // https://github.com/census-instrumentation/opencensus-go/issues/1191
-
-	defer func() {
-		// workaround due to https://github.com/patrickmn/go-cache/issues/166
-		docker.Cache = nil
-		runtime.GC()
-	}()
 
 	storeRoot := t.TempDir()
 

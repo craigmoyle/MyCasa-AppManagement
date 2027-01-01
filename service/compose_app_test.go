@@ -2,11 +2,9 @@ package service_test
 
 import (
 	"encoding/json"
-	"runtime"
 	"testing"
 
 	"github.com/IceWhaleTech/CasaOS-AppManagement/common"
-	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/docker"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/service"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
 	"go.uber.org/goleak"
@@ -15,12 +13,6 @@ import (
 
 func TestUpdateEventPropertiesFromStoreInfo(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction(topFunc1), goleak.IgnoreTopFunction(pollFunc1), goleak.IgnoreTopFunction(httpFunc1)) // https://github.com/census-instrumentation/opencensus-go/issues/1191
-
-	defer func() {
-		// workaround due to https://github.com/patrickmn/go-cache/issues/166
-		docker.Cache = nil
-		runtime.GC()
-	}()
 
 	logger.LogInitConsoleOnly()
 
@@ -56,12 +48,6 @@ func TestUpdateEventPropertiesFromStoreInfo(t *testing.T) {
 
 func TestNameAndTitle(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction(topFunc1), goleak.IgnoreTopFunction(pollFunc1), goleak.IgnoreTopFunction(httpFunc1)) // https://github.com/census-instrumentation/opencensus-go/issues/1191
-
-	defer func() {
-		// workaround due to https://github.com/patrickmn/go-cache/issues/166
-		docker.Cache = nil
-		runtime.GC()
-	}()
 
 	logger.LogInitConsoleOnly()
 
