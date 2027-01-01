@@ -12,6 +12,10 @@ Dependency update: gorilla/websocket 1.5.3 (GHSA-w67g-5rqw-f597). Unused upstrea
 
 # v1.3.10: an app's events are published in order
 
+## v1.3.14
+
+Redundant code removed: nothing you used changes.
+
 ## v1.3.13
 
 Starting or restarting an app recreates missing bind folders under /tmp, which is emptied at every boot.
