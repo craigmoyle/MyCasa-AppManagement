@@ -685,10 +685,14 @@ func (a *ComposeApp) SetStatus(ctx context.Context, status codegen.RequestCompos
 				time.Sleep(2 * time.Second)
 			}
 
-			if err := service.Start(ctx, a.Name, api.StartOptions{
-				CascadeStop: true,
-				Wait:        true,
-			}); err != nil {
+			err := a.makeTempSources()
+			if err == nil {
+				err = service.Start(ctx, a.Name, api.StartOptions{
+					CascadeStop: true,
+					Wait:        true,
+				})
+			}
+			if err != nil {
 				go PublishEventWrapper(ctx, common.EventTypeAppStartError, map[string]string{
 					common.PropertyTypeMessage.Name: err.Error(),
 				})
@@ -716,7 +720,11 @@ func (a *ComposeApp) SetStatus(ctx context.Context, status codegen.RequestCompos
 
 			defer PublishEventWrapper(ctx, common.EventTypeAppRestartEnd, nil)
 
-			if err := service.Restart(ctx, a.Name, api.RestartOptions{}); err != nil {
+			err := a.makeTempSources()
+			if err == nil {
+				err = service.Restart(ctx, a.Name, api.RestartOptions{})
+			}
+			if err != nil {
 				go PublishEventWrapper(ctx, common.EventTypeAppRestartError, map[string]string{
 					common.PropertyTypeMessage.Name: err.Error(),
 				})

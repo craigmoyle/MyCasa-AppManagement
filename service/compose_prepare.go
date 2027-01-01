@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 
 	"github.com/IceWhaleTech/CasaOS-AppManagement/codegen"
@@ -47,6 +48,25 @@ func (a *ComposeApp) prepare() error {
 	// Global env vars belong to apps CasaOS manages; a plain compose project is left as it is.
 	if _, managed := a.Extensions[common.ComposeExtensionNameXCasaOS]; managed {
 		a.injectEnvVariableToComposeApp()
+	}
+
+	return nil
+}
+
+// makeTempSources recreates bind folders under /tmp, which is emptied at every boot. Starting does not go through
+// prepare, so the daemon would refuse a missing folder. Only /tmp: elsewhere a missing folder can mean a drive or
+// share is not mounted, and an empty stand-in would look to the app as if its files had been deleted.
+func (a *ComposeApp) makeTempSources() error {
+	for _, app := range a.Services {
+		for _, volume := range app.Volumes {
+			if volume.Type != types.VolumeTypeBind || !strings.HasPrefix(filepath.Clean(volume.Source), "/tmp/") {
+				continue
+			}
+
+			if err := file.IsNotExistMkDir(volume.Source); err != nil {
+				return err
+			}
+		}
 	}
 
 	return nil
