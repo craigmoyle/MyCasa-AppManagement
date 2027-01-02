@@ -19,15 +19,10 @@ import (
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/config"
 	"github.com/IceWhaleTech/CasaOS-Common/external"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
-	jsoniter "github.com/json-iterator/go"
 	"go.uber.org/zap"
 )
 
-var (
-	MyService Services
-
-	json = jsoniter.ConfigCompatibleWithStandardLibrary
-)
+var MyService Services
 
 type Services interface {
 	AppStoreManagement() *AppStoreManagement
@@ -108,11 +103,6 @@ func (c *store) MessageBus() *message_bus.ClientWithResponses {
 }
 
 func PublishEventWrapper(ctx context.Context, eventType message_bus.EventType, properties map[string]string) {
-	if MyService == nil {
-		fmt.Println("failed to publish event - messsage bus service not initialized")
-		return
-	}
-
 	if properties == nil {
 		properties = map[string]string{}
 	}
@@ -125,6 +115,12 @@ func PublishEventWrapper(ctx context.Context, eventType message_bus.EventType, p
 	resp, err := external.PublishEventInSocket(ctx, eventType.SourceID, eventType.Name, properties)
 	if err != nil {
 		logger.Error("failed to publish event", zap.Error(err))
+
+		// only this fallback needs the service
+		if MyService == nil {
+			fmt.Println("failed to publish event - messsage bus service not initialized")
+			return
+		}
 
 		response, err := MyService.MessageBus().PublishEventWithResponse(ctx, common.AppManagementServiceName, eventType.Name, properties)
 		if err != nil {

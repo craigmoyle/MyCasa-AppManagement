@@ -4,13 +4,14 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/docker/docker/api/types"
-	uuid "github.com/satori/go.uuid"
 	"go.uber.org/zap"
 
 	"github.com/IceWhaleTech/CasaOS-AppManagement/common"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/model"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
+	"github.com/google/uuid"
+	"github.com/moby/moby/api/types/container"
+	"github.com/samber/lo"
 )
 
 const (
@@ -18,7 +19,7 @@ const (
 	V1LabelIcon = "icon"
 )
 
-func GetCustomizationPostData(info types.ContainerJSON) model.CustomizationPostData {
+func GetCustomizationPostData(info container.InspectResponse) model.CustomizationPostData {
 	var port model.PortArray
 
 	for k, v := range info.HostConfig.PortBindings {
@@ -26,7 +27,7 @@ func GetCustomizationPostData(info types.ContainerJSON) model.CustomizationPostD
 			CommendPort:   v[0].HostPort,
 			ContainerPort: k.Port(),
 
-			Protocol: strings.ToLower(k.Proto()),
+			Protocol: strings.ToLower(string(k.Proto())),
 		}
 		port = append(port, temp)
 	}
@@ -92,7 +93,7 @@ func GetCustomizationPostData(info types.ContainerJSON) model.CustomizationPostD
 
 	m := model.CustomizationPostData{
 		AppStoreID:    appStoreID,
-		CapAdd:        info.HostConfig.CapAdd,
+		CapAdd:        capabilities(info.HostConfig.CapAdd),
 		Cmd:           info.Config.Cmd,
 		ContainerName: strings.ReplaceAll(info.Name, "/", ""),
 		CPUShares:     info.HostConfig.CPUShares,
@@ -115,7 +116,7 @@ func GetCustomizationPostData(info types.ContainerJSON) model.CustomizationPostD
 		Position:      false,
 		Privileged:    info.HostConfig.Privileged,
 		Protocol:      info.Config.Labels["protocol"],
-		Restart:       info.HostConfig.RestartPolicy.Name,
+		Restart:       string(info.HostConfig.RestartPolicy.Name),
 		Volumes:       vol,
 	}
 
@@ -124,7 +125,7 @@ func GetCustomizationPostData(info types.ContainerJSON) model.CustomizationPostD
 	}
 
 	if len(m.CustomID) == 0 {
-		m.CustomID = uuid.NewV4().String()
+		m.CustomID = uuid.NewString()
 	}
 
 	if m.Protocol == "" {
@@ -134,7 +135,12 @@ func GetCustomizationPostData(info types.ContainerJSON) model.CustomizationPostD
 	return m
 }
 
-func AppName(containerInfo *types.ContainerJSON) string {
+// capabilities are as they were given: the daemon (API 1.44+) reports NET_ADMIN as CAP_NET_ADMIN.
+func capabilities(names []string) []string {
+	return lo.Map(names, func(name string, _ int) string { return strings.TrimPrefix(name, "CAP_") })
+}
+
+func AppName(containerInfo *container.InspectResponse) string {
 	if containerInfo == nil {
 		return ""
 	}
@@ -146,7 +152,7 @@ func AppName(containerInfo *types.ContainerJSON) string {
 	return strings.TrimPrefix(containerInfo.Name, "/")
 }
 
-func AppIcon(containerInfo *types.ContainerJSON) string {
+func AppIcon(containerInfo *container.InspectResponse) string {
 	if containerInfo == nil {
 		return ""
 	}

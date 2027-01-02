@@ -7,7 +7,7 @@ import (
 	"github.com/IceWhaleTech/CasaOS-AppManagement/codegen"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/imageupdate"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/service"
-	"github.com/compose-spec/compose-go/types"
+	"github.com/compose-spec/compose-go/v2/types"
 	"gotest.tools/v3/assert"
 )
 
@@ -119,24 +119,34 @@ func TestTryStartUpgrade(t *testing.T) {
 	assert.Assert(t, m.TryStartUpgrade("a"))
 }
 
-func svc(name, image string) types.ServiceConfig { return types.ServiceConfig{Name: name, Image: image} }
+func svc(name, image string) types.ServiceConfig {
+	return types.ServiceConfig{Name: name, ContainerSpec: types.ContainerSpec{Image: image}}
+}
+
+func services(list ...types.ServiceConfig) types.Services {
+	result := types.Services{}
+	for _, s := range list {
+		result[s.Name] = s
+	}
+	return result
+}
 
 func TestPlanStoreTags(t *testing.T) {
 	tests := []struct {
 		name         string
-		local, store []types.ServiceConfig
+		local, store types.Services
 		apply        map[string]string
 		noteHas      string
 	}{
-		{"store newer: store tag applied", []types.ServiceConfig{svc("web", "r/web:1.0.0")}, []types.ServiceConfig{svc("web", "r/web:1.1.0")}, map[string]string{"web": "r/web:1.1.0"}, ""},
-		{"same tag: nothing", []types.ServiceConfig{svc("web", "r/web:1.0.0")}, []types.ServiceConfig{svc("web", "r/web:1.0.0")}, nil, ""},
-		{"local newer than store: NEVER downgrade, note it", []types.ServiceConfig{svc("web", "r/web:1.2.0")}, []types.ServiceConfig{svc("web", "r/web:1.0.0")}, nil, "`r/web:1.2.0` is newer than the store's `r/web:1.0.0`"},
-		{"local latest: untouched", []types.ServiceConfig{svc("web", "r/web:latest")}, []types.ServiceConfig{svc("web", "r/web:1.0.0")}, nil, ""},
-		{"store latest: untouched", []types.ServiceConfig{svc("web", "r/web:1.0.0")}, []types.ServiceConfig{svc("web", "r/web:latest")}, nil, ""},
-		{"other tag shape: untouched", []types.ServiceConfig{svc("web", "r/web:1.0.0")}, []types.ServiceConfig{svc("web", "r/web:2.0.0-alpine")}, nil, ""},
-		{"other repository: untouched", []types.ServiceConfig{svc("web", "r/web:1.0.0")}, []types.ServiceConfig{svc("web", "o/web:2.0.0")}, nil, ""},
-		{"per service: only the older one moves", []types.ServiceConfig{svc("web", "r/web:1.0.0"), svc("db", "r/db:5.1.0")}, []types.ServiceConfig{svc("web", "r/web:1.1.0"), svc("db", "r/db:5.0.0")}, map[string]string{"web": "r/web:1.1.0"}, "r/db:5.1.0"},
-		{"service missing locally is ignored", []types.ServiceConfig{svc("web", "r/web:1.0.0")}, []types.ServiceConfig{svc("web", "r/web:1.0.0"), svc("db", "r/db:5.0.0")}, nil, ""},
+		{"store newer: store tag applied", services(svc("web", "r/web:1.0.0")), services(svc("web", "r/web:1.1.0")), map[string]string{"web": "r/web:1.1.0"}, ""},
+		{"same tag: nothing", services(svc("web", "r/web:1.0.0")), services(svc("web", "r/web:1.0.0")), nil, ""},
+		{"local newer than store: NEVER downgrade, note it", services(svc("web", "r/web:1.2.0")), services(svc("web", "r/web:1.0.0")), nil, "`r/web:1.2.0` is newer than the store's `r/web:1.0.0`"},
+		{"local latest: untouched", services(svc("web", "r/web:latest")), services(svc("web", "r/web:1.0.0")), nil, ""},
+		{"store latest: untouched", services(svc("web", "r/web:1.0.0")), services(svc("web", "r/web:latest")), nil, ""},
+		{"other tag shape: untouched", services(svc("web", "r/web:1.0.0")), services(svc("web", "r/web:2.0.0-alpine")), nil, ""},
+		{"other repository: untouched", services(svc("web", "r/web:1.0.0")), services(svc("web", "o/web:2.0.0")), nil, ""},
+		{"per service: only the older one moves", services(svc("web", "r/web:1.0.0"), svc("db", "r/db:5.1.0")), services(svc("web", "r/web:1.1.0"), svc("db", "r/db:5.0.0")), map[string]string{"web": "r/web:1.1.0"}, "r/db:5.1.0"},
+		{"service missing locally is ignored", services(svc("web", "r/web:1.0.0")), services(svc("web", "r/web:1.0.0"), svc("db", "r/db:5.0.0")), nil, ""},
 	}
 
 	for _, tt := range tests {

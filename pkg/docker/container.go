@@ -5,18 +5,21 @@ package docker
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net"
+	"slices"
 	"strings"
 
 	"github.com/IceWhaleTech/CasaOS-Common/utils"
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/image"
+	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
 	"github.com/samber/lo"
 )
 
-func ImageName(containerInfo *types.ContainerJSON) string {
+func ImageName(containerInfo *container.InspectResponse) string {
 	imageName := containerInfo.Config.Image
 
 	if !strings.Contains(imageName, ":") {
@@ -26,19 +29,19 @@ func ImageName(containerInfo *types.ContainerJSON) string {
 	return imageName
 }
 
-func Container(ctx context.Context, id string) (*types.ContainerJSON, error) {
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+func Container(ctx context.Context, id string) (*container.InspectResponse, error) {
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		return nil, err
 	}
 	defer cli.Close()
 
-	containerInfo, err := cli.ContainerInspect(ctx, id)
+	result, err := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
 		return nil, err
 	}
 
-	return &containerInfo, nil
+	return &result.Container, nil
 }
 
 func CloneContainer(ctx context.Context, id string, newName string) (string, error) {
@@ -54,29 +57,40 @@ func CloneContainer(ctx context.Context, id string, newName string) (string, err
 
 	config := runtimeConfig(containerInfo, imageInfo)
 	hostConfig := hostConfig(containerInfo)
-	networkConfig := &network.NetworkingConfig{EndpointsConfig: containerInfo.NetworkSettings.Networks}
-	simpleNetworkConfig := simpleNetworkConfig(networkConfig)
+	endpoints, err := cloneEndpoints(ctx, id, containerInfo)
+	if err != nil {
+		return "", err
+	}
+	// one network goes in with the container, so that all its settings (a user-set MAC address included) apply on
+	// every engine: before 29.3, connecting a network afterwards ignores the address
+	first := primaryNetwork(containerInfo, endpoints)
+	atCreate := map[string]*network.EndpointSettings{}
+	if first != "" {
+		atCreate[first] = endpoints[first]
+	}
 
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		return "", err
 	}
 	defer cli.Close()
 
-	newContainer, err := cli.ContainerCreate(ctx, config, hostConfig, simpleNetworkConfig, nil, newName)
+	newContainer, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Config:           config,
+		HostConfig:       hostConfig,
+		NetworkingConfig: &network.NetworkingConfig{EndpointsConfig: atCreate},
+		Name:             newName,
+	})
 	if err != nil {
 		return "", err
 	}
 
 	if !(hostConfig.NetworkMode.IsHost()) {
-		for k := range simpleNetworkConfig.EndpointsConfig {
-			if err := cli.NetworkDisconnect(ctx, k, newContainer.ID, true); err != nil {
-				return newContainer.ID, err
+		for name, endpoint := range endpoints {
+			if name == first {
+				continue
 			}
-		}
-
-		for k, v := range networkConfig.EndpointsConfig {
-			if err := cli.NetworkConnect(ctx, k, newContainer.ID, v); err != nil {
+			if _, err := cli.NetworkConnect(ctx, name, client.NetworkConnectOptions{Container: newContainer.ID, EndpointConfig: endpoint}); err != nil {
 				return newContainer.ID, err
 			}
 		}
@@ -86,58 +100,61 @@ func CloneContainer(ctx context.Context, id string, newName string) (string, err
 }
 
 func RemoveContainer(ctx context.Context, id string) error {
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		return err
 	}
 	defer cli.Close()
 
-	return cli.ContainerRemove(ctx, id, types.ContainerRemoveOptions{Force: true})
+	_, err = cli.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true})
+	return err
 }
 
 func RenameContainer(ctx context.Context, id string, name string) error {
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		return err
 	}
 	defer cli.Close()
 
-	return cli.ContainerRename(ctx, id, name)
+	_, err = cli.ContainerRename(ctx, id, client.ContainerRenameOptions{NewName: name})
+	return err
 }
 
 func StartContainer(ctx context.Context, id string) error {
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		return err
 	}
 	defer cli.Close()
 
-	containerInfo, err := cli.ContainerInspect(ctx, id)
+	result, err := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
 		return err
 	}
 
-	if !containerInfo.State.Running {
-		return cli.ContainerStart(ctx, id, types.ContainerStartOptions{})
+	if !result.Container.State.Running {
+		_, err = cli.ContainerStart(ctx, id, client.ContainerStartOptions{})
+		return err
 	}
 
 	return nil
 }
 
 func StopContainer(ctx context.Context, id string) error {
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		return err
 	}
 	defer cli.Close()
 
-	containerInfo, err := cli.ContainerInspect(ctx, id)
+	result, err := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
 		return err
 	}
 
-	if containerInfo.State.Running {
-		if err := cli.ContainerStop(ctx, id, container.StopOptions{}); err != nil {
+	if result.Container.State.Running {
+		if _, err := cli.ContainerStop(ctx, id, client.ContainerStopOptions{}); err != nil {
 			return err
 		}
 
@@ -150,24 +167,79 @@ func StopContainer(ctx context.Context, id string) error {
 }
 
 func WaitContainer(ctx context.Context, id string, condition container.WaitCondition) error {
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		return err
 	}
 	defer cli.Close()
 
-	wait, errChan := cli.ContainerWait(ctx, id, condition)
-	for {
-		select {
-		case err := <-errChan:
-			return err
-		case <-wait:
-			return nil
-		}
+	wait := cli.ContainerWait(ctx, id, client.ContainerWaitOptions{Condition: condition})
+	select {
+	case err := <-wait.Error:
+		return err
+	case <-wait.Result:
+		return nil
 	}
 }
 
-func runtimeConfig(containerInfo *types.ContainerJSON, imageInfo *types.ImageInspect) *container.Config {
+// cloneEndpoints is the container's networks as its replacement connects to them. Inspect reports the generated MAC
+// address of every endpoint, which the daemon would now take as a fixed one: only an address the user set is kept.
+func cloneEndpoints(ctx context.Context, id string, containerInfo *container.InspectResponse) (map[string]*network.EndpointSettings, error) {
+	// API 1.43 is the last one whose inspect tells a user-set address (Config.MacAddress)
+	cli, err := client.New(client.FromEnv, client.WithAPIVersion("1.43"))
+	if err != nil {
+		return nil, err
+	}
+	defer cli.Close()
+
+	result, err := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil {
+		return nil, err
+	}
+	var legacy struct{ Config struct{ MacAddress string } }
+	if err := json.Unmarshal(result.Raw, &legacy); err != nil {
+		return nil, err
+	}
+
+	primary := primaryNetwork(containerInfo, containerInfo.NetworkSettings.Networks)
+
+	endpoints := map[string]*network.EndpointSettings{}
+	for name, endpoint := range containerInfo.NetworkSettings.Networks {
+		clone := *endpoint
+		clone.MacAddress = nil
+		if name == primary && legacy.Config.MacAddress != "" {
+			mac, err := net.ParseMAC(legacy.Config.MacAddress)
+			if err != nil {
+				return nil, err
+			}
+			clone.MacAddress = network.HardwareAddr(mac)
+		}
+		endpoints[name] = &clone
+	}
+	return endpoints, nil
+}
+
+// primaryNetwork is the network the container was created on: its network mode, or failing that the first by name.
+func primaryNetwork(containerInfo *container.InspectResponse, endpoints map[string]*network.EndpointSettings) string {
+	mode := string(containerInfo.HostConfig.NetworkMode)
+	if mode == "default" {
+		mode = "bridge"
+	}
+	if _, ok := endpoints[mode]; ok {
+		return mode
+	}
+	names := make([]string, 0, len(endpoints))
+	for name := range endpoints {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	if len(names) == 0 {
+		return ""
+	}
+	return names[0]
+}
+
+func runtimeConfig(containerInfo *container.InspectResponse, imageInfo *image.InspectResponse) *container.Config {
 	config := containerInfo.Config
 	hostConfig := containerInfo.HostConfig
 	imageConfig := imageInfo.Config
@@ -205,11 +277,14 @@ func runtimeConfig(containerInfo *types.ContainerJSON, imageInfo *types.ImageIns
 
 	// subtract ports exposed in image from container
 	for k := range config.ExposedPorts {
-		if _, ok := imageConfig.ExposedPorts[k]; ok {
+		if _, ok := imageConfig.ExposedPorts[k.String()]; ok {
 			delete(config.ExposedPorts, k)
 		}
 	}
 
+	if config.ExposedPorts == nil {
+		config.ExposedPorts = network.PortSet{}
+	}
 	for p := range containerInfo.HostConfig.PortBindings {
 		config.ExposedPorts[p] = struct{}{}
 	}
@@ -218,7 +293,7 @@ func runtimeConfig(containerInfo *types.ContainerJSON, imageInfo *types.ImageIns
 	return config
 }
 
-func hostConfig(containerInfo *types.ContainerJSON) *container.HostConfig {
+func hostConfig(containerInfo *container.InspectResponse) *container.HostConfig {
 	hostConfig := containerInfo.HostConfig
 
 	for i, link := range hostConfig.Links {
@@ -229,16 +304,4 @@ func hostConfig(containerInfo *types.ContainerJSON) *container.HostConfig {
 	}
 
 	return hostConfig
-}
-
-// simpleNetworkConfig is a networkConfig with only 1 network.
-// see: https://github.com/docker/docker/issues/29265
-func simpleNetworkConfig(networkConfig *network.NetworkingConfig) *network.NetworkingConfig {
-	oneEndpoint := make(map[string]*network.EndpointSettings)
-	for k, v := range networkConfig.EndpointsConfig {
-		oneEndpoint[k] = v
-		// we only need 1
-		break
-	}
-	return &network.NetworkingConfig{EndpointsConfig: oneEndpoint}
 }

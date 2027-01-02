@@ -8,22 +8,20 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
-	"github.com/compose-spec/compose-go/types"
-	"github.com/docker/compose/v2/pkg/api"
-	"github.com/docker/docker/client"
+	"github.com/compose-spec/compose-go/v2/types"
+	"github.com/docker/compose/v5/pkg/api"
+	"github.com/moby/moby/client"
 	"gotest.tools/v3/assert"
 )
 
 type fakeCompose struct {
-	api.Service
+	api.Compose
 	ups   []string // image of the first service at each Up
 	upErr []error
 }
 
 func (f *fakeCompose) Up(_ context.Context, p *types.Project, _ api.UpOptions) error {
-	f.ups = append(f.ups, p.Services[0].Image)
+	f.ups = append(f.ups, p.Services["t"].Image)
 	if len(f.ups) <= len(f.upErr) {
 		return f.upErr[len(f.ups)-1]
 	}
@@ -35,8 +33,6 @@ func applyYAML(tag string) []byte {
 }
 
 func TestPullAndApply(t *testing.T) {
-	logger.LogInitConsoleOnly()
-
 	pullFails := func(context.Context, string, func(io.ReadCloser)) error { return errors.New("registry unreachable") }
 	// the daemon reports many failures (rate limit, network) inside the progress stream
 	streamFails := func(_ context.Context, _ string, out func(io.ReadCloser)) error {
@@ -72,13 +68,15 @@ func TestPullAndApply(t *testing.T) {
 			assert.NilError(t, os.WriteFile(file, applyYAML("1"), 0o600))
 			app, err := LoadComposeAppFromConfigFile("t", file)
 			assert.NilError(t, err)
-			app.Services[0].Image = "r/app:2" // Update() changes the loaded app before applying
+			s := app.Services["t"]
+			s.Image = "r/app:2" // Update() changes the loaded app before applying
+			app.Services["t"] = s
 
 			fake := &fakeCompose{upErr: tt.upErr}
-			defer func(a func() (api.Service, client.APIClient, error), p func(context.Context, string, func(io.ReadCloser)) error, e func(context.Context, string) bool) {
+			defer func(a func() (api.Compose, client.APIClient, error), p func(context.Context, string, func(io.ReadCloser)) error, e func(context.Context, string) bool) {
 				newAPIService, pullImage, imageExists = a, p, e
 			}(newAPIService, pullImage, imageExists)
-			newAPIService = func() (api.Service, client.APIClient, error) {
+			newAPIService = func() (api.Compose, client.APIClient, error) {
 				return fake, oldHost(), nil // docker side: one running container, see compose_rollback_test.go
 			}
 			pullImage = tt.pull

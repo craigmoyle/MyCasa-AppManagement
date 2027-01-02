@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/compose-spec/compose-go/types"
+	"github.com/compose-spec/compose-go/v2/types"
 )
 
 // Uninstalling used to delete <prefix>/<name> for any mount that merely contained the app's name.
@@ -19,7 +19,7 @@ func TestUninstallOnlyDeletesTheAppsOwnConfigFolder(t *testing.T) {
 		{"/DATA/AppData/movies/../plex", ""},
 		{"/DATA/AppData", ""},
 	} {
-		app := &ComposeApp{Name: "movies", Services: types.Services{{Volumes: []types.ServiceVolumeConfig{{Type: types.VolumeTypeBind, Source: c.source, Target: "/x"}}}}}
+		app := &ComposeApp{Name: "movies", Services: types.Services{"app": {ContainerSpec: types.ContainerSpec{Volumes: []types.ServiceVolumeConfig{{Type: types.VolumeTypeBind, Source: c.source, Target: "/x"}}}}}}
 		if got := app.configFolder(); got != c.want {
 			t.Errorf("mounting %s: would delete %q, want %q", c.source, got, c.want)
 		}

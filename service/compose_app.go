@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,21 +18,23 @@ import (
 
 	"github.com/IceWhaleTech/CasaOS-AppManagement/codegen"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/common"
+	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/composefile"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/config"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/docker"
+	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/utils/file"
 	"github.com/IceWhaleTech/CasaOS-Common/external"
 	"github.com/IceWhaleTech/CasaOS-Common/utils"
-	"github.com/IceWhaleTech/CasaOS-Common/utils/file"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/port"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/random"
-	"github.com/compose-spec/compose-go/cli"
-	"github.com/compose-spec/compose-go/loader"
-	"github.com/compose-spec/compose-go/types"
-	composeCmd "github.com/docker/compose/v2/cmd/compose"
+	"github.com/compose-spec/compose-go/v2/cli"
+	"github.com/compose-spec/compose-go/v2/loader"
+	"github.com/compose-spec/compose-go/v2/types"
 
-	"github.com/docker/compose/v2/cmd/formatter"
-	"github.com/docker/compose/v2/pkg/api"
+	"github.com/docker/cli/cli/command"
+	"github.com/docker/compose/v5/cmd/formatter"
+	"github.com/docker/compose/v5/pkg/api"
+	"github.com/docker/compose/v5/pkg/compose"
 	"github.com/go-resty/resty/v2"
 	"github.com/samber/lo"
 	"go.uber.org/zap"
@@ -39,6 +42,11 @@ import (
 )
 
 type ComposeApp codegen.ComposeApp
+
+// MarshalYAML keeps the layout of the compose file, see composefile.
+func (a ComposeApp) MarshalYAML() (interface{}, error) {
+	return composefile.Project(a).MarshalYAML()
+}
 
 func (a *ComposeApp) StoreInfo(includeApps bool) (*codegen.ComposeAppStoreInfo, error) {
 	ex, ok := a.Extensions[common.ComposeExtensionNameXCasaOS]
@@ -96,17 +104,17 @@ func (a *ComposeApp) StoreInfo(includeApps bool) (*codegen.ComposeAppStoreInfo, 
 func (a *ComposeApp) AuthorType() codegen.StoreAppAuthorType {
 	storeInfo, err := a.StoreInfo(false)
 	if err != nil {
-		return codegen.Unknown
+		return codegen.AuthorTypeUnknown
 	}
 
 	if strings.EqualFold(storeInfo.Author, storeInfo.Developer) {
-		return codegen.Official
+		return codegen.AuthorTypeOfficial
 	}
 	if strings.EqualFold(storeInfo.Author, common.ComposeAppAuthorCasaOSTeam) {
-		return codegen.ByCasaos
+		return codegen.AuthorTypeByCasaOS
 	}
 
-	return codegen.Community
+	return codegen.AuthorTypeCommunity
 }
 
 func (a *ComposeApp) SetStoreAppID(storeAppID string) (string, bool) {
@@ -197,8 +205,8 @@ func (a *ComposeApp) Update(ctx context.Context, tags map[string]string) error {
 		return ErrNotFoundInAppStore
 	}
 
-	localComposeAppServices := lo.Map(a.Services, func(service types.ServiceConfig, i int) string { return service.Name })
-	storeComposeAppServices := lo.Map(storeComposeApp.Services, func(service types.ServiceConfig, i int) string { return service.Name })
+	localComposeAppServices := a.serviceNames()
+	storeComposeAppServices := storeComposeApp.serviceNames()
 
 	localAbsentOfStore, storeAbsentOfLocal := lo.Difference(localComposeAppServices, storeComposeAppServices)
 	if len(localAbsentOfStore) > 0 {
@@ -212,7 +220,9 @@ func (a *ComposeApp) Update(ctx context.Context, tags map[string]string) error {
 	}
 
 	for name, image := range tags {
-		a.App(name).Image = image // present: the service lists were checked above
+		service := a.Services[name] // present: the service lists were checked above
+		service.Image = image
+		a.Services[name] = service
 	}
 
 	newComposeYAML, err := GenerateYAMLFromComposeApp(*a)
@@ -253,26 +263,28 @@ func (a *ComposeApp) Update(ctx context.Context, tags map[string]string) error {
 	return nil
 }
 
+// serviceNames are the names of the services, sorted: the order they are pulled, logged and listed in.
+func (a *ComposeApp) serviceNames() []string {
+	return (*types.Project)(a).ServiceNames()
+}
+
 // TODO rename the function to service and add error return value
+// App returns a copy of the service: change a.Services[name] to change the project.
 func (a *ComposeApp) App(name string) *App {
-	if name == "" {
+	service, ok := a.Services[name]
+	if !ok {
 		return nil
 	}
 
-	for i, service := range a.Services {
-		if service.Name == name {
-			return (*App)(&a.Services[i])
-		}
-	}
-
-	return nil
+	return (*App)(&service)
 }
 
+// Apps returns copies of the services, like App.
 func (a *ComposeApp) Apps() map[string]*App {
 	apps := make(map[string]*App)
 
-	for i, service := range a.Services {
-		apps[service.Name] = (*App)(&a.Services[i])
+	for name := range a.Services {
+		apps[name] = a.App(name)
 	}
 
 	return apps
@@ -328,7 +340,8 @@ func (a *ComposeApp) Pull(ctx context.Context, mustPull bool) error {
 	// pull
 	serviceNum := len(a.Services)
 
-	for i, app := range a.Services {
+	for i, name := range a.serviceNames() {
+		app := a.Services[name]
 		if app.Image == "" {
 			continue
 		}
@@ -371,8 +384,7 @@ func (a *ComposeApp) Pull(ctx context.Context, mustPull bool) error {
 }
 
 func (a *ComposeApp) injectEnvVariableToComposeApp() {
-	for i := range a.Services {
-		service := &a.Services[i]
+	for name, service := range a.Services {
 		for k, v := range config.Global {
 			if service.Environment == nil {
 				service.Environment = types.MappingWithEquals{}
@@ -383,11 +395,12 @@ func (a *ComposeApp) injectEnvVariableToComposeApp() {
 				service.Environment[k] = utils.Ptr(v)
 			}
 		}
+		a.Services[name] = service
 	}
 }
 
 // UpWithCheckRequire brings the whole project up and reports a failure as a container start error.
-func (a *ComposeApp) UpWithCheckRequire(ctx context.Context, service api.Service) error {
+func (a *ComposeApp) UpWithCheckRequire(ctx context.Context, service api.Compose) error {
 	if err := a.Up(ctx, service, api.CreateOptions{}); err != nil {
 		logger.Error("failed to start compose app", zap.Error(err), zap.String("name", a.Name))
 		go PublishEventWrapper(ctx, common.EventTypeContainerStartError, map[string]string{
@@ -405,7 +418,7 @@ func (a *ComposeApp) PullAndApply(ctx context.Context, newComposeYAML []byte, mu
 	currentComposeFile := a.ComposeFiles[0]
 
 	backupComposeFile := currentComposeFile + "." + "bak"
-	if err := file.CopySingleFile(currentComposeFile, backupComposeFile, ""); err != nil {
+	if err := file.CopySingleFile(currentComposeFile, backupComposeFile); err != nil {
 		return err
 	}
 
@@ -428,7 +441,7 @@ func (a *ComposeApp) PullAndApply(ctx context.Context, newComposeYAML []byte, mu
 			return
 		}
 
-		if copyErr := file.CopySingleFile(backupComposeFile, currentComposeFile, ""); copyErr != nil {
+		if copyErr := file.CopySingleFile(backupComposeFile, currentComposeFile); copyErr != nil {
 			logger.Error("failed to restore original compose file", zap.Error(copyErr), zap.String("src", backupComposeFile), zap.String("dst", currentComposeFile))
 			err = fmt.Errorf("%w. The previous compose file could NOT be restored: %v", err, copyErr)
 			return
@@ -517,8 +530,7 @@ func (a *ComposeApp) PullAndInstall(ctx context.Context) error {
 	defer PublishEventWrapper(ctx, common.EventTypeContainerStartEnd, nil)
 
 	if err := service.Start(ctx, a.Name, api.StartOptions{
-		CascadeStop: true,
-		Wait:        true,
+		Wait: true,
 	}); err != nil {
 		go PublishEventWrapper(ctx, common.EventTypeContainerStartError, map[string]string{
 			common.PropertyTypeMessage.Name: err.Error(),
@@ -562,7 +574,7 @@ func (a *ComposeApp) Uninstall(ctx context.Context, deleteConfigFolder bool) err
 
 	if err := service.Down(ctx, a.Name, api.DownOptions{
 		RemoveOrphans: true,
-		Images:        "all",
+		Images:        api.ImagePruneAll,
 		Volumes:       deleteConfigFolder, // named volumes are the app's data too
 	}); err != nil {
 		go PublishEventWrapper(ctx, common.EventTypeImageRemoveError, map[string]string{
@@ -712,10 +724,7 @@ func (a *ComposeApp) SetStatus(ctx context.Context, status codegen.RequestCompos
 
 			err := a.makeTempSources()
 			if err == nil {
-				err = service.Start(ctx, a.Name, api.StartOptions{
-					CascadeStop: true,
-					Wait:        true,
-				})
+				err = service.Start(ctx, a.Name, api.StartOptions{Wait: true})
 			}
 			if err != nil {
 				go PublishEventWrapper(ctx, common.EventTypeAppStartError, map[string]string{
@@ -776,8 +785,8 @@ func (a *ComposeApp) Logs(ctx context.Context, lines int) ([]byte, error) {
 	consumer := formatter.NewLogConsumer(ctx, &buf, &buf, false, true, false)
 
 	if err := service.Logs(ctx, a.Name, consumer, api.LogOptions{
-		Project:  (*codegen.ComposeApp)(a),
-		Services: lo.Map(a.Services, func(s types.ServiceConfig, i int) string { return s.Name }),
+		Project:  (*types.Project)(a),
+		Services: a.serviceNames(),
 		Follow:   false,
 		Tail:     lo.If(lines < 0, "all").Else(strconv.Itoa(lines)),
 	}); err != nil {
@@ -798,7 +807,8 @@ func (a *ComposeApp) GetPortsInUse() (*codegen.ComposeAppValidationErrorsPortsIn
 	tcpPortInUse := []string{}
 	udpPortInUse := []string{}
 
-	for _, s := range a.Services {
+	for _, name := range a.serviceNames() {
+		s := a.Services[name]
 		for _, p := range s.Ports {
 			if lo.ContainsBy(allPortsInUse, func(portInUse int) bool { return strconv.Itoa(portInUse) == p.Published }) {
 				switch strings.ToLower(p.Protocol) {
@@ -894,33 +904,61 @@ func (a *ComposeApp) HealthCheck() (bool, error) {
 	return false, nil
 }
 
+// LoadComposeAppFromConfigFile loads an installed app as `docker compose` does, with the labels (project, service,
+// working dir, compose files) by which the containers are found again.
 func LoadComposeAppFromConfigFile(appID string, configFile string) (*ComposeApp, error) {
-	options := composeCmd.ProjectOptions{
-		ProjectDir:  filepath.Dir(configFile),
-		ProjectName: appID,
-	}
+	dir := filepath.Dir(configFile)
 
 	env := []string{fmt.Sprintf("%s=%s", "AppID", appID)}
 	for k, v := range baseInterpolationMap() {
 		env = append(env, fmt.Sprintf("%s=%s", k, v))
 	}
 
-	// load project
-	project, err := options.ToProject(
-		nil,
-		nil,
-		cli.WithWorkingDirectory(options.ProjectDir), // this has to be the first option, otherwise it will assume the dir where this program is running is the working directory.
+	// not initialized: loading a project never talks to the daemon
+	dockerCli, err := command.NewDockerCli()
+	if err != nil {
+		return nil, err
+	}
+	service, err := compose.NewComposeService(dockerCli)
+	if err != nil {
+		return nil, err
+	}
 
-		cli.WithOsEnv,
-		cli.WithDotEnv,
-		cli.WithEnv(env),
-		cli.WithConfigFileEnv,
-		cli.WithDefaultConfigPath,
-		cli.WithEnvFiles(options.EnvFiles...),
-		cli.WithName(options.ProjectName),
-	)
+	load := func(more ...cli.ProjectOptionsFn) (*types.Project, error) {
+		return service.LoadProject(context.Background(), api.ProjectLoadOptions{
+			ProjectName: appID,
+			WorkingDir:  dir,
+			ProjectOptionsFns: append([]cli.ProjectOptionsFn{
+				cli.WithWorkingDirectory(dir), // this has to be the first option, otherwise it will assume the dir where this program is running is the working directory.
 
-	return (*ComposeApp)(project), err
+				cli.WithOsEnv,
+				cli.WithDotEnv,
+				cli.WithEnv(env),
+				cli.WithConfigFileEnv,
+				cli.WithDefaultConfigPath,
+				cli.WithEnvFiles(),
+				cli.WithName(appID),
+			}, more...),
+		})
+	}
+
+	project, err := load()
+	if isLimitConflict(err) {
+		if project, err = load(cli.WithConsistency(false)); err == nil {
+			applyDeployLimits(project)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	for _, file := range project.ComposeFiles {
+		if content, err := os.ReadFile(file); err == nil {
+			keepAsWritten(content, project, true)
+		}
+	}
+
+	return (*ComposeApp)(project), nil
 }
 
 // replaced in tests: no Docker daemon there
@@ -947,8 +985,9 @@ func removeRuntime(a *ComposeApp) {
 			// without nvidia-smi 	// no gpu or first time fetching gpu info failed
 		}
 		if len(*gpuCache) == 0 {
-			for i := range a.Services {
-				a.Services[i].Runtime = ""
+			for name, service := range a.Services {
+				service.Runtime = ""
+				a.Services[name] = service
 			}
 		}
 	}
@@ -965,61 +1004,76 @@ func NewComposeAppFromYAML(yaml []byte, skipInterpolation, skipValidation bool, 
 	// So we need to promise multiple WEBUI_PORT interpolate is a same value.
 	port, _ := port.GetAvailablePort("tcp")
 
-	project, err := loader.Load(
-		types.ConfigDetails{
-			ConfigFiles: []types.ConfigFile{
-				{
-					Content: []byte(yaml),
+	// a name for a file that has none, picked once: loading may happen twice
+	fallbackName := ""
+	if getNameFrom(yaml) == "" {
+		logger.Info("compose app name is not specified, getting a name from one of our contributors :)")
+		fallbackName = random.Name(nil)
+		logger.Info("compose app name is given", zap.String("name", fallbackName))
+	}
+
+	load := func(skipConsistency bool) (*types.Project, error) {
+		return loader.LoadWithContext(
+			context.Background(),
+			types.ConfigDetails{
+				ConfigFiles: []types.ConfigFile{
+					{
+						Content: []byte(yaml),
+					},
 				},
+				Environment: map[string]string{},
+
+				// need to set a working dir because loader/normalize.go from github.com/compose-spec/compose-go makes
+				// wrong assumption that the working dir is the same as the dir where this program is launched.
+				WorkingDir: tmpWorkingDir,
 			},
-			Environment: map[string]string{},
+			append([]func(*loader.Options){func(o *loader.Options) {
+				o.SkipInterpolation = skipInterpolation
+				o.SkipValidation = skipValidation
+				o.SkipConsistencyCheck = skipConsistency
 
-			// need to set a working dir because loader/normalize.go from github.com/compose-spec/compose-go makes
-			// wrong assumption that the working dir is the same as the dir where this program is launched.
-			WorkingDir: tmpWorkingDir,
-		},
-		append([]func(*loader.Options){func(o *loader.Options) {
-			o.SkipInterpolation = skipInterpolation
-			o.SkipValidation = skipValidation
+				o.Interpolate.LookupValue = func(key string) (string, bool) {
+					switch key {
+					case "WEBUI_PORT":
+						fmt.Printf("WEBUI_PORT is not specified, using %d\n", port)
+						return strconv.Itoa(port), true
+					}
 
-			o.Interpolate.LookupValue = func(key string) (string, bool) {
-				switch key {
-				case "WEBUI_PORT":
-					fmt.Printf("WEBUI_PORT is not specified, using %d\n", port)
-					return strconv.Itoa(port), true
-				}
-
-				for k := range baseInterpolationMap() {
-					if k == key {
-						// example:  TZ => $TZ
-						// we didn't want to interpolate base interpolation value.
-						// they should be interpolated in LoadComposeAppFromConfig
-						return fmt.Sprintf("$%s", k), true
+					for k := range baseInterpolationMap() {
+						if k == key {
+							// example:  TZ => $TZ
+							// we didn't want to interpolate base interpolation value.
+							// they should be interpolated in LoadComposeAppFromConfig
+							return fmt.Sprintf("$%s", k), true
+						}
+					}
+					// the function may can to replace the above code.
+					value, ok := os.LookupEnv(key)
+					if ok {
+						return value, true
+					} else {
+						return fmt.Sprintf("$%s", key), true
 					}
 				}
-				// the function may can to replace the above code.
-				value, ok := os.LookupEnv(key)
-				if ok {
-					return value, true
-				} else {
-					return fmt.Sprintf("$%s", key), true
+
+				if fallbackName != "" {
+					o.SetProjectName(fallbackName, false)
 				}
-			}
+			}}, options...)...,
+		)
+	}
 
-			if getNameFrom(yaml) != "" {
-				return
-			}
-
-			// fix compose app name
-			logger.Info("compose app name is not specified, getting a name from one of our contributors :)")
-			projectName := random.Name(nil)
-			logger.Info("compose app name is given", zap.String("name", projectName))
-			o.SetProjectName(projectName, false)
-		}}, options...)...,
-	)
+	project, err := load(false)
+	if isLimitConflict(err) {
+		if project, err = load(true); err == nil {
+			applyDeployLimits(project)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
+
+	keepAsWritten(yaml, project, !skipInterpolation)
 
 	composeApp := (*ComposeApp)(project)
 
@@ -1040,11 +1094,12 @@ func NewComposeAppFromYAML(yaml []byte, skipInterpolation, skipValidation bool, 
 	// still using `func getContainerStats()` from `container.go` to get container stats
 	// (we are being lazy to upgrade that v1 API to v2 - please help if you can :D)
 	if err == nil && storeInfo != nil && storeInfo.Icon != "" {
-		for i := range composeApp.Services {
-			if composeApp.Services[i].Labels == nil {
-				composeApp.Services[i].Labels = map[string]string{}
+		for name, service := range composeApp.Services {
+			if service.Labels == nil {
+				service.Labels = map[string]string{}
 			}
-			composeApp.Services[i].Labels[v1.V1LabelIcon] = storeInfo.Icon
+			service.Labels[v1.V1LabelIcon] = storeInfo.Icon
+			composeApp.Services[name] = service
 		}
 	}
 

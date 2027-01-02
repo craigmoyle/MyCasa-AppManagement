@@ -6,10 +6,10 @@ import (
 
 	"github.com/IceWhaleTech/CasaOS-AppManagement/codegen"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/common"
+	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/utils/file"
 	v2 "github.com/IceWhaleTech/CasaOS-AppManagement/route/v2"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/service"
 	"github.com/IceWhaleTech/CasaOS-Common/utils"
-	"github.com/IceWhaleTech/CasaOS-Common/utils/file"
 	"go.uber.org/goleak"
 	"gotest.tools/v3/assert"
 )
@@ -48,12 +48,12 @@ func TestWebAppGridItemAdapter(t *testing.T) {
 	assert.NilError(t, err)
 
 	assert.Equal(t, *gridItem.Icon, storeInfo.Icon)
-	assert.Equal(t, *gridItem.Image, composeApp.Services[0].Image)
+	assert.Equal(t, *gridItem.Image, composeApp.Services[*storeInfo.Main].Image)
 	assert.Equal(t, gridItem.Hostname, storeInfo.Hostname)
 	assert.Equal(t, *gridItem.Port, storeInfo.PortMap)
 	assert.Equal(t, *gridItem.Index, storeInfo.Index)
 	assert.Equal(t, *gridItem.Status, "running")
 	assert.DeepEqual(t, *gridItem.Title, storeInfo.Title)
-	assert.Equal(t, *gridItem.AuthorType, codegen.ByCasaos)
+	assert.Equal(t, *gridItem.AuthorType, codegen.AuthorTypeByCasaOS)
 	assert.Equal(t, *gridItem.IsUncontrolled, false)
 }

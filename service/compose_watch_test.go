@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"os"
@@ -10,17 +11,17 @@ import (
 	"testing"
 	"time"
 
-	dockerTypes "github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"gotest.tools/v3/assert"
 )
 
 // newContainer is what the daemon shows for a container the change created.
-func newContainer(state dockerTypes.ContainerState, restarts int) dockerTypes.ContainerJSON {
-	return dockerTypes.ContainerJSON{
-		ContainerJSONBase: &dockerTypes.ContainerJSONBase{ID: "n1", Image: "new", RestartCount: restarts, State: &state},
-		Config:            &container.Config{Image: "r/app:latest"},
+func newContainer(state container.State, restarts int) container.InspectResponse {
+	return container.InspectResponse{
+		ID: "n1", Image: "new", RestartCount: restarts, State: &state,
+		Config: &container.Config{Image: "r/app:latest"},
 	}
 }
 
@@ -57,36 +58,36 @@ func runChange(t *testing.T, path string, f *fakeHost) (error, string) {
 
 // A new container that does not stay up fails the change, and nothing is rolled back.
 func TestNewContainerMustStayUp(t *testing.T) {
-	running := func(since time.Duration) dockerTypes.ContainerState {
-		return dockerTypes.ContainerState{Status: "running", Running: true, StartedAt: ago(since)}
+	running := func(since time.Duration) container.State {
+		return container.State{Status: "running", Running: true, StartedAt: ago(since)}
 	}
-	exited := func(code int) dockerTypes.ContainerState {
-		return dockerTypes.ContainerState{Status: "exited", ExitCode: code, StartedAt: ago(time.Second)}
+	exited := func(code int) container.State {
+		return container.State{Status: "exited", ExitCode: code, StartedAt: ago(time.Second)}
 	}
-	health := func(status string) dockerTypes.ContainerState {
+	health := func(status container.HealthStatus) container.State {
 		s := running(time.Second)
-		s.Health = &dockerTypes.Health{Status: status}
+		s.Health = &container.Health{Status: status}
 		return s
 	}
-	restarting := dockerTypes.ContainerState{Status: "restarting", Running: true, Restarting: true, ExitCode: 3, StartedAt: ago(time.Second)}
+	restarting := container.State{Status: "restarting", Running: true, Restarting: true, ExitCode: 3, StartedAt: ago(time.Second)}
 
 	tests := []struct {
 		name     string
-		states   []dockerTypes.ContainerState // one per poll, the last one stays
+		states   []container.State // one per poll, the last one stays
 		restarts int
 		wantErr  []string // nil = success
 	}{
-		{"running", []dockerTypes.ContainerState{running(time.Second)}, 0, nil},
-		{"one-shot that exits 0", []dockerTypes.ContainerState{exited(0)}, 0, nil},
-		{"healthcheck still starting, then healthy", []dockerTypes.ContainerState{health("starting"), health("healthy")}, 0, nil},
-		{"healthcheck never leaves starting", []dockerTypes.ContainerState{health("starting")}, 0, nil},
-		{"restarted once, then stayed up", []dockerTypes.ContainerState{running(2 * time.Hour)}, 1, nil},
+		{"running", []container.State{running(time.Second)}, 0, nil},
+		{"one-shot that exits 0", []container.State{exited(0)}, 0, nil},
+		{"healthcheck still starting, then healthy", []container.State{health("starting"), health("healthy")}, 0, nil},
+		{"healthcheck never leaves starting", []container.State{health("starting")}, 0, nil},
+		{"restarted once, then stayed up", []container.State{running(2 * time.Hour)}, 1, nil},
 		// Docker reports a stopped container with a healthcheck as unhealthy
-		{"one-shot with a healthcheck exits 0", []dockerTypes.ContainerState{{Status: "exited", StartedAt: ago(time.Second), Health: &dockerTypes.Health{Status: "unhealthy"}}}, 0, nil},
-		{"exits non-zero", []dockerTypes.ContainerState{running(time.Second), exited(2)}, 0, []string{"exit code 2"}},
-		{"restart loop", []dockerTypes.ContainerState{restarting}, 4, []string{"exit code 3", "restarted 4 times"}},
-		{"restarted and not settled", []dockerTypes.ContainerState{restarting, running(time.Second)}, 1, []string{"exit code 3", "restarted 1 times"}},
-		{"unhealthy", []dockerTypes.ContainerState{health("starting"), health("unhealthy")}, 0, []string{"unhealthy"}},
+		{"one-shot with a healthcheck exits 0", []container.State{{Status: "exited", StartedAt: ago(time.Second), Health: &container.Health{Status: "unhealthy"}}}, 0, nil},
+		{"exits non-zero", []container.State{running(time.Second), exited(2)}, 0, []string{"exit code 2"}},
+		{"restart loop", []container.State{restarting}, 4, []string{"exit code 3", "restarted 4 times"}},
+		{"restarted and not settled", []container.State{restarting, running(time.Second)}, 1, []string{"exit code 3", "restarted 1 times"}},
+		{"unhealthy", []container.State{health("starting"), health("unhealthy")}, 0, []string{"unhealthy"}},
 	}
 
 	for path := range changePaths {
@@ -121,7 +122,7 @@ func TestUpErrorAfterTheNewContainerRanIsNotRolledBack(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			f := oldHost()
 			f.upErr = []error{errors.New("dependency failed to start")}
-			f.after = []dockerTypes.ContainerJSON{newContainer(dockerTypes.ContainerState{Status: "exited", ExitCode: 1, StartedAt: ago(time.Second)}, 0)}
+			f.after = []container.InspectResponse{newContainer(container.State{Status: "exited", ExitCode: 1, StartedAt: ago(time.Second)}, 0)}
 			err, _ := runChange(t, path, f)
 			assert.ErrorContains(t, err, "dependency failed to start")
 			assert.ErrorContains(t, err, "NOT rolled back")
@@ -131,7 +132,7 @@ func TestUpErrorAfterTheNewContainerRanIsNotRolledBack(t *testing.T) {
 		t.Run(path+"/never started is still rolled back", func(t *testing.T) {
 			f := oldHost()
 			f.upErr = []error{errors.New("exec format error")}
-			f.after = []dockerTypes.ContainerJSON{newContainer(dockerTypes.ContainerState{Status: "created", ExitCode: 128, StartedAt: "0001-01-01T00:00:00Z"}, 0)}
+			f.after = []container.InspectResponse{newContainer(container.State{Status: "created", ExitCode: 128, StartedAt: "0001-01-01T00:00:00Z"}, 0)}
 			err, _ := runChange(t, path, f)
 			assert.ErrorContains(t, err, "exec format error")
 			assert.ErrorContains(t, err, "The previous version")
@@ -165,8 +166,9 @@ func TestLogTailIsShortAndMasked(t *testing.T) {
 	assert.Assert(t, len(got) < 500, len(got))
 }
 
-func (f *fakeHost) ContainerLogs(context.Context, string, dockerTypes.ContainerLogsOptions) (io.ReadCloser, error) {
-	var b bytes.Buffer
-	_, err := stdcopy.NewStdWriter(&b, stdcopy.Stderr).Write([]byte("boom: cannot open database\n"))
-	return io.NopCloser(&b), err
+func (f *fakeHost) ContainerLogs(context.Context, string, client.ContainerLogsOptions) (client.ContainerLogsResult, error) {
+	line := "boom: cannot open database\n"
+	// one frame of the daemon's multiplexed stream: stream, three zeros, length
+	frame := binary.BigEndian.AppendUint32([]byte{byte(stdcopy.Stderr), 0, 0, 0}, uint32(len(line)))
+	return io.NopCloser(bytes.NewReader(append(frame, line...))), nil
 }

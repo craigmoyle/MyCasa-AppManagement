@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,9 +12,8 @@ import (
 	"github.com/IceWhaleTech/CasaOS-AppManagement/common"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/docker"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
-	"github.com/docker/docker/api/types"
-	client2 "github.com/docker/docker/client"
-	"github.com/docker/docker/pkg/jsonmessage"
+	"github.com/moby/moby/api/types/jsonstream"
+	"github.com/moby/moby/client"
 	"go.uber.org/zap"
 )
 
@@ -92,12 +92,12 @@ func (ds *dockerService) PullLatestImage(ctx context.Context, imageName string) 
 
 // 删除镜像
 func (ds *dockerService) RemoveImage(name string) error {
-	cli, err := client2.NewClientWithOpts(client2.FromEnv, client2.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	if err != nil {
 		return err
 	}
 	defer cli.Close()
-	imageList, err := cli.ImageList(context.Background(), types.ImageListOptions{})
+	imageList, err := cli.ImageList(context.Background(), client.ImageListOptions{})
 	if err != nil {
 		return err
 	}
@@ -105,7 +105,7 @@ func (ds *dockerService) RemoveImage(name string) error {
 	imageID := ""
 
 Loop:
-	for _, ig := range imageList {
+	for _, ig := range imageList.Items {
 		for _, i := range ig.RepoTags {
 			if i == name {
 				imageID = ig.ID
@@ -113,7 +113,7 @@ Loop:
 			}
 		}
 	}
-	_, err = cli.ImageRemove(context.Background(), imageID, types.ImageRemoveOptions{})
+	_, err = cli.ImageRemove(context.Background(), imageID, client.ImageRemoveOptions{})
 	return err
 }
 
@@ -165,7 +165,7 @@ func pullImageProgress(ctx context.Context, out io.ReadCloser, notificationType 
 	throttler := NewThrottler(500 * time.Millisecond)
 
 	for decoder.More() {
-		var message jsonmessage.JSONMessage
+		var message jsonstream.Message
 		if err := decoder.Decode(&message); err != nil {
 			logger.Error("failed to decode json message", zap.Error(err))
 			return err

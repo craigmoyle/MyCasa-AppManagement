@@ -20,7 +20,7 @@ NAME="linux-amd64-casaos-app-management-${VERSION}"
 
 # codegen/ is generated, not committed (upstream: `go generate`). Same generator version; the message bus spec is
 # pinned to the tag the installer ships (upstream fetched the moving `main`) and checked against a known hash.
-OAPI="github.com/deepmap/oapi-codegen/cmd/oapi-codegen@v1.12.4"
+OAPI="github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.9.0"
 MB_SPEC_URL="https://raw.githubusercontent.com/IceWhaleTech/CasaOS-MessageBus/v0.4.4-3-alpha2/api/message_bus/openapi.yaml"
 MB_SPEC_SHA256="cd1f3491f235cfb1233c1e2c5e44fe78d4f3be8f845084ea151b1113b0ddf54e"
 rm -rf codegen && mkdir -p codegen/message_bus

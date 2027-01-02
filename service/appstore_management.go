@@ -11,11 +11,11 @@ import (
 	"github.com/IceWhaleTech/CasaOS-AppManagement/common"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/config"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/docker"
+	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/utils/file"
 	"github.com/IceWhaleTech/CasaOS-Common/utils"
-	"github.com/IceWhaleTech/CasaOS-Common/utils/file"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
 	"github.com/bluele/gcache"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/client"
 	"github.com/samber/lo"
 	"go.uber.org/zap"
 )
@@ -568,7 +568,7 @@ func (a *AppStoreManagement) IsUpdateAvailableWith(composeApp *ComposeApp, store
 	}
 	if lo.Contains(common.NeedCheckDigestTags, currentTag) {
 		ctx := context.Background()
-		cli, clientErr := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+		cli, clientErr := client.New(client.FromEnv)
 		if clientErr != nil {
 			logger.Error("failed to create docker client", zap.Error(clientErr))
 			return false, clientErr
@@ -581,7 +581,7 @@ func (a *AppStoreManagement) IsUpdateAvailableWith(composeApp *ComposeApp, store
 
 		image, _ := docker.ExtractImageAndTag(mainService.Image)
 
-		imageInfo, _, clientErr := cli.ImageInspectWithRaw(ctx, image)
+		imageInfo, clientErr := cli.ImageInspect(ctx, image)
 		if clientErr != nil {
 			logger.Error("failed to inspect image", zap.Error(clientErr))
 			return false, clientErr

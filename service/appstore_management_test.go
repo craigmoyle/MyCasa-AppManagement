@@ -10,9 +10,9 @@ import (
 	"github.com/IceWhaleTech/CasaOS-AppManagement/common"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/config"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/docker"
+	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/utils/file"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/service"
-	"github.com/IceWhaleTech/CasaOS-Common/utils/file"
-	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
+	"github.com/compose-spec/compose-go/v2/types"
 	"go.uber.org/goleak"
 	"golang.org/x/net/context"
 	"gopkg.in/yaml.v3"
@@ -21,8 +21,6 @@ import (
 
 func TestAppStoreList(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction(topFunc1), goleak.IgnoreTopFunction(pollFunc1), goleak.IgnoreTopFunction(httpFunc1)) // https://github.com/census-instrumentation/opencensus-go/issues/1191
-
-	logger.LogInitConsoleOnly()
 
 	file, err := os.CreateTemp("", "app-management.conf")
 	assert.NilError(t, err)
@@ -83,8 +81,6 @@ func TestAppStoreList(t *testing.T) {
 func TestIsUpgradable(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction(topFunc1), goleak.IgnoreTopFunction(pollFunc1), goleak.IgnoreTopFunction(httpFunc1)) // https://github.com/census-instrumentation/opencensus-go/issues/1191
 
-	logger.LogInitConsoleOnly()
-
 	appStoreManagement := service.NewAppStoreManagement()
 
 	// mock store compose app
@@ -93,7 +89,14 @@ func TestIsUpgradable(t *testing.T) {
 
 	storeComposeApp.SetStoreAppID("test")
 
-	storeMainAppImage, _ := docker.ExtractImageAndTag(storeComposeApp.Services[0].Image)
+	mainService := storeComposeApp.App((&types.Project{Services: storeComposeApp.Services}).ServiceNames()[0])
+	storeMainAppImage, _ := docker.ExtractImageAndTag(mainService.Image)
+
+	setImage := func(app *service.ComposeApp, image string) {
+		s := app.Services[mainService.Name]
+		s.Image = image
+		app.Services[mainService.Name] = s
+	}
 
 	storeComposeAppStoreInfo, err := storeComposeApp.StoreInfo(false)
 	assert.NilError(t, err)
@@ -117,17 +120,17 @@ func TestIsUpgradable(t *testing.T) {
 	assert.Assert(t, !upgradable)
 
 	// a tag that is not comparable (other shape) is not an update: the update would leave it alone
-	storeComposeApp.Services[0].Image = storeMainAppImage + ":test"
+	setImage(storeComposeApp, storeMainAppImage+":test")
 
 	upgradable, err = appStoreManagement.IsUpdateAvailableWith(localComposeApp, storeComposeApp)
 	assert.NilError(t, err)
 	assert.Assert(t, !upgradable)
 
 	// only a store tag that is strictly newer is an update; a tag the user bumped (newer than the store's) is not
-	localComposeApp.Services[0].Image = storeMainAppImage + ":1.2.0"
+	setImage(localComposeApp, storeMainAppImage+":1.2.0")
 
 	for tag, want := range map[string]bool{"1.3.0": true, "1.2.0": false, "1.0.0": false} {
-		storeComposeApp.Services[0].Image = storeMainAppImage + ":" + tag
+		setImage(storeComposeApp, storeMainAppImage+":"+tag)
 
 		upgradable, err = appStoreManagement.IsUpdateAvailableWith(localComposeApp, storeComposeApp)
 		assert.NilError(t, err)

@@ -2,6 +2,7 @@ package service
 
 import (
 	"crypto/md5" // nolint: gosec
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -15,9 +16,9 @@ import (
 	"github.com/IceWhaleTech/CasaOS-AppManagement/common"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/config"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/utils/downloadHelper"
-	"github.com/IceWhaleTech/CasaOS-Common/utils/file"
+	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/utils/file"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
-	"github.com/compose-spec/compose-go/loader"
+	"github.com/compose-spec/compose-go/v2/loader"
 	"github.com/samber/lo"
 	"go.uber.org/zap"
 )
@@ -394,10 +395,7 @@ func BuildCatalog(storeRoot string) (map[string]*ComposeApp, error) {
 		}
 
 		// not read above; dropped so that installing the app does not read them either
-		for i := range composeApp.Services {
-			composeApp.Services[i].EnvFile = nil
-			composeApp.Services[i].Extends = nil
-		}
+		dropFileReferences(composeApp)
 
 		catalog[composeApp.Name] = composeApp
 
@@ -409,9 +407,24 @@ func BuildCatalog(storeRoot string) (map[string]*ComposeApp, error) {
 	return catalog, nil
 }
 
-// store YAML is third-party input read as root: env_file, extends and include must not open files on this host
+// dropFileReferences removes everything skipFileReferences left unread.
+func dropFileReferences(a *ComposeApp) {
+	for name, service := range a.Services {
+		service.EnvFiles = nil
+		service.LabelFiles = nil
+		service.Extends = nil
+		for i := range service.PreStart {
+			service.PreStart[i].EnvFiles = nil
+			service.PreStart[i].LabelFiles = nil
+		}
+		a.Services[name] = service
+	}
+}
+
+// store YAML is third-party input read as root: env_file, label_file, extends and include must not open files on this host
 func skipFileReferences(o *loader.Options) {
 	o.SkipResolveEnvironment = true
+	o.SkipResolveLabels = true
 	o.SkipExtends = true
 	o.SkipInclude = true
 }

@@ -1578,10 +1578,10 @@ components:
       description: |-
         See [Compose Specification](https://compose-spec.io) for the schema structure of `ComposeApp`.
 
-      x-go-type: types.Project
+      x-go-type: composefile.Project
       x-go-type-import:
-        name: types
-        path: github.com/compose-spec/compose-go/types
+        name: composefile
+        path: github.com/IceWhaleTech/CasaOS-AppManagement/pkg/composefile
 
     ComposeAppWithStoreInfo:
       description: |-
@@ -1735,12 +1735,12 @@ components:
     ContainerSummary:
       type: object
       description: |-
-        See [Go Doc](https://pkg.go.dev/github.com/docker/compose/v2@v2.14.2/pkg/api#ContainerSummary) for the schema structure of `ContainerSummary`.
+        See [Go Doc](https://pkg.go.dev/github.com/docker/compose/v5/pkg/api#ContainerSummary) for the schema structure of `ContainerSummary`.
 
       x-go-type: api.ContainerSummary
       x-go-type-import:
         name: api
-        path: github.com/docker/compose/v2/pkg/api
+        path: github.com/docker/compose/v5/pkg/api
 
     EnvStoreInfo:
       required:
