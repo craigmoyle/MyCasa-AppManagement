@@ -72,6 +72,7 @@ func main() {
 
 		config.InitSetup(*configFlag, _confSample)
 		config.InitGlobal(*configFlag)
+		config.TightenPermissions()
 
 		logger.LogInit(config.AppInfo.LogPath, config.AppInfo.LogSaveName, config.AppInfo.LogFileExt)
 
