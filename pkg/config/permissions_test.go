@@ -72,3 +72,19 @@ func TestSaveGlobalIsPrivate(t *testing.T) {
 		t.Fatalf("%q", content)
 	}
 }
+
+// the file holds the update webhook URL, which is a secret
+func TestTightenPermissionsConfigFile(t *testing.T) {
+	useTempPaths(t)
+	old := ConfigFilePath
+	ConfigFilePath = filepath.Join(t.TempDir(), "app-management.conf")
+	t.Cleanup(func() { ConfigFilePath = old })
+	os.WriteFile(ConfigFilePath, []byte("[app]\n"), 0o644)
+	loose(t, ConfigFilePath, 0o644)
+
+	TightenPermissions()
+
+	if got := mode(t, ConfigFilePath); got != 0o600 {
+		t.Fatalf("%o", got)
+	}
+}
