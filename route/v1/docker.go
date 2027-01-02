@@ -10,18 +10,18 @@ import (
 	"github.com/IceWhaleTech/CasaOS-AppManagement/common"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/model"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/config"
+	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/utils/file"
 	v2 "github.com/IceWhaleTech/CasaOS-AppManagement/route/v2"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/service"
 	v1 "github.com/IceWhaleTech/CasaOS-AppManagement/service/v1"
 	modelCommon "github.com/IceWhaleTech/CasaOS-Common/model"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/common_err"
-	"github.com/IceWhaleTech/CasaOS-Common/utils/file"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/ssh"
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/errdefs"
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/gorilla/websocket"
 	"github.com/labstack/echo/v4"
+	"github.com/moby/moby/api/types/container"
 	"github.com/samber/lo"
 	"go.uber.org/zap"
 )
@@ -90,7 +90,7 @@ func UninstallApp(ctx echo.Context) error {
 
 	container, err := service.MyService.Docker().DescribeContainer(httpCtx, containerID)
 	if err != nil {
-		if _, ok := err.(errdefs.ErrNotFound); ok {
+		if cerrdefs.IsNotFound(err) {
 			return ctx.JSON(http.StatusNotFound, modelCommon.Result{Success: common_err.SERVICE_ERROR, Message: err.Error()})
 		}
 
@@ -265,7 +265,7 @@ func AppUsageList(ctx echo.Context) error {
 	// return ctx.JSON(common_err.SUCCESS, &modelCommon.Result{Success: common_err.SUCCESS, Message: common_err.GetMsg(common_err.SUCCESS), Data: nil})
 }
 
-func uninstall(ctx context.Context, container *types.ContainerJSON, isDelete bool) error {
+func uninstall(ctx context.Context, container *container.InspectResponse, isDelete bool) error {
 	// step：停止容器
 	if err := func() error {
 		go service.PublishEventWrapper(ctx, common.EventTypeContainerStopBegin, nil)

@@ -4,17 +4,18 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/config"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
-	"github.com/compose-spec/compose-go/types"
-	"github.com/docker/compose/v2/pkg/api"
-	dockerTypes "github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/client"
+	"github.com/compose-spec/compose-go/v2/types"
+	"github.com/docker/compose/v5/pkg/api"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/image"
+	"github.com/moby/moby/client"
 	"gotest.tools/v3/assert"
 )
 
@@ -29,15 +30,15 @@ type fakeHost struct {
 	upErr    []error
 	ups      []string // image ID each up would create from
 	creates  []string
-	services []types.ServiceConfig // as last handed to up/create
+	services types.Services // as last handed to up/create
 
-	after     []dockerTypes.ContainerJSON // the container the up creates: one state per poll
+	after     []container.InspectResponse // the container the up creates: one state per poll
 	upOptions api.UpOptions
 }
 
 // fakeService is the compose side of fakeHost (compose's and docker's interfaces both have Events, so they cannot be one type).
 type fakeService struct {
-	api.Service
+	api.Compose
 	f *fakeHost
 }
 
@@ -54,46 +55,47 @@ func (s fakeService) Stop(context.Context, string, api.StopOptions) error { retu
 
 func (f *fakeHost) Close() error { return nil }
 
-func (f *fakeHost) ContainerList(context.Context, dockerTypes.ContainerListOptions) ([]dockerTypes.Container, error) {
+func (f *fakeHost) ContainerList(context.Context, client.ContainerListOptions) (client.ContainerListResult, error) {
 	labels := map[string]string{api.ServiceLabel: "t"}
 	if len(f.ups) > 0 && len(f.after) > 0 {
-		return []dockerTypes.Container{{ID: "n1", Labels: labels}}, nil
+		return client.ContainerListResult{Items: []container.Summary{{ID: "n1", Labels: labels}}}, nil
 	}
 	if f.ran == "" {
-		return nil, nil
+		return client.ContainerListResult{}, nil
 	}
-	return []dockerTypes.Container{{ID: "c1", Labels: labels}}, nil
+	return client.ContainerListResult{Items: []container.Summary{{ID: "c1", Labels: labels}}}, nil
 }
 
-func (f *fakeHost) ContainerInspect(_ context.Context, id string) (dockerTypes.ContainerJSON, error) {
+func (f *fakeHost) ContainerInspect(_ context.Context, id string, _ client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
 	if id == "n1" {
 		c := f.after[0]
 		if len(f.after) > 1 {
 			f.after = f.after[1:]
 		}
-		return c, nil
+		return client.ContainerInspectResult{Container: c}, nil
 	}
-	return dockerTypes.ContainerJSON{
-		ContainerJSONBase: &dockerTypes.ContainerJSONBase{Image: f.ran, State: &dockerTypes.ContainerState{Running: f.running}},
-		Config:            &container.Config{Image: "r/app:latest"},
-	}, nil
+	return client.ContainerInspectResult{Container: container.InspectResponse{
+		Image:  f.ran,
+		State:  &container.State{Running: f.running},
+		Config: &container.Config{Image: "r/app:latest"},
+	}}, nil
 }
 
-func (f *fakeHost) ImageInspectWithRaw(_ context.Context, ref string) (dockerTypes.ImageInspect, []byte, error) {
-	return dockerTypes.ImageInspect{ID: f.tags[ref]}, nil, nil
+func (f *fakeHost) ImageInspect(_ context.Context, ref string, _ ...client.ImageInspectOption) (client.ImageInspectResult, error) {
+	return client.ImageInspectResult{InspectResponse: image.InspectResponse{ID: f.tags[ref]}}, nil
 }
 
-func (f *fakeHost) ImageTag(_ context.Context, id, ref string) error {
+func (f *fakeHost) ImageTag(_ context.Context, o client.ImageTagOptions) (client.ImageTagResult, error) {
 	if f.tagErr != nil {
-		return f.tagErr
+		return client.ImageTagResult{}, f.tagErr
 	}
-	f.tags[ref] = id
-	return nil
+	f.tags[o.Target] = o.Source
+	return client.ImageTagResult{}, nil
 }
 
 func (f *fakeHost) up(p *types.Project) error {
-	f.ups = append(f.ups, f.tags[p.Services[0].Image])
-	f.services = append([]types.ServiceConfig{}, p.Services...)
+	f.ups = append(f.ups, f.tags[p.Services["t"].Image])
+	f.services = maps.Clone(p.Services)
 	if len(f.ups) <= len(f.upErr) {
 		return f.upErr[len(f.ups)-1]
 	}
@@ -101,8 +103,8 @@ func (f *fakeHost) up(p *types.Project) error {
 }
 
 func (f *fakeHost) create(p *types.Project) error {
-	f.creates = append(f.creates, f.tags[p.Services[0].Image])
-	f.services = append([]types.ServiceConfig{}, p.Services...)
+	f.creates = append(f.creates, f.tags[p.Services["t"].Image])
+	f.services = maps.Clone(p.Services)
 	return nil
 }
 
@@ -111,7 +113,7 @@ func (f *fakeHost) use(t *testing.T) {
 	logger.LogInitConsoleOnly()
 	a, p, e := newAPIService, pullImage, imageExists
 	t.Cleanup(func() { newAPIService, pullImage, imageExists = a, p, e })
-	newAPIService = func() (api.Service, client.APIClient, error) { return fakeService{f: f}, f, nil }
+	newAPIService = func() (api.Compose, client.APIClient, error) { return fakeService{f: f}, f, nil }
 	pullImage = func(_ context.Context, ref string, _ func(io.ReadCloser)) error {
 		f.tags[ref] = "new"
 		return nil
@@ -155,7 +157,7 @@ func loadDeviceApp(t *testing.T) (*ComposeApp, string, []byte) {
 
 func assertPrepared(t *testing.T, f *fakeHost, dir, file string, yaml []byte) {
 	t.Helper()
-	assert.DeepEqual(t, f.services[0].Devices, []string{dir + ":/dev/here"})
+	assert.DeepEqual(t, f.services["t"].Devices, []types.DeviceMapping{{Source: dir, Target: "/dev/here", Permissions: "rwm"}})
 	_, err := os.Stat(filepath.Join(dir, "config"))
 	assert.NilError(t, err)
 	written, err := os.ReadFile(file)
@@ -192,7 +194,7 @@ func TestEveryPathPreparesTheProject(t *testing.T) {
 
 			assert.NilError(t, run(app, f, yaml))
 			assertPrepared(t, f, dir, app.ComposeFiles[0], yaml)
-			assert.Equal(t, *f.services[0].Environment["CASAOS_TEST_KEY"], "v")
+			assert.Equal(t, *f.services["t"].Environment["CASAOS_TEST_KEY"], "v")
 		})
 	}
 }

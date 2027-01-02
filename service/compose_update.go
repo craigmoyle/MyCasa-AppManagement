@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -10,8 +11,8 @@ import (
 	"github.com/IceWhaleTech/CasaOS-AppManagement/common"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/imageupdate"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
-	"github.com/compose-spec/compose-go/types"
-	"github.com/docker/compose/v2/pkg/api"
+	"github.com/compose-spec/compose-go/v2/types"
+	"github.com/docker/compose/v5/pkg/api"
 	"go.uber.org/zap"
 )
 
@@ -43,12 +44,9 @@ type TagPlan struct {
 func PlanStoreTags(local, store types.Services) TagPlan {
 	var plan TagPlan
 
-	for _, st := range store {
-		for _, lo := range local {
-			if lo.Name != st.Name {
-				continue
-			}
-
+	for _, name := range (&types.Project{Services: store}).ServiceNames() {
+		st := store[name]
+		if lo, ok := local[name]; ok {
 			switch imageupdate.CompareImageTags(lo.Image, st.Image) {
 			case imageupdate.TagStoreNewer:
 				if plan.Apply == nil {
@@ -150,9 +148,9 @@ func (a *ComposeApp) PlanUpdate(force bool) UpdatePlan {
 	}
 
 	var imageServices []string
-	for _, s := range a.Services {
-		if s.Image != "" {
-			imageServices = append(imageServices, s.Name)
+	for _, name := range a.serviceNames() {
+		if a.Services[name].Image != "" {
+			imageServices = append(imageServices, name)
 		}
 	}
 

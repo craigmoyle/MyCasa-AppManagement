@@ -11,12 +11,11 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/docker/compose/v2/pkg/api"
-	dockerTypes "github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/client"
-	"github.com/docker/docker/errdefs"
-	"github.com/docker/docker/pkg/stdcopy"
+	cerrdefs "github.com/containerd/errdefs"
+	"github.com/docker/compose/v5/pkg/api"
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 )
 
 // "Started" is not "works": a new container is watched for watchWindow before a change counts as done. A crash loop with
@@ -39,26 +38,21 @@ type appFailure struct {
 func (e *appFailure) Error() string { return e.detail }
 
 // newContainers are the containers of the project that did not exist before the change.
-func (p previousApp) newContainers(ctx context.Context, docker client.APIClient, project string) ([]dockerTypes.ContainerJSON, []string, error) {
-	list, err := docker.ContainerList(ctx, dockerTypes.ContainerListOptions{
-		All: true,
-		Filters: filters.NewArgs(
-			filters.Arg("label", api.ProjectLabel+"="+project),
-			filters.Arg("label", api.OneoffLabel+"=False"),
-		),
-	})
+func (p previousApp) newContainers(ctx context.Context, docker client.APIClient, project string) ([]container.InspectResponse, []string, error) {
+	list, err := docker.ContainerList(ctx, projectContainers(project))
 	if err != nil {
 		return nil, nil, err
 	}
 
-	var containers []dockerTypes.ContainerJSON
+	var containers []container.InspectResponse
 	var services []string
-	for _, c := range list {
+	for _, c := range list.Items {
 		if p.ids[c.ID] {
 			continue
 		}
-		info, err := docker.ContainerInspect(ctx, c.ID)
-		if errdefs.IsNotFound(err) {
+		result, err := docker.ContainerInspect(ctx, c.ID, client.ContainerInspectOptions{})
+		info := result.Container
+		if cerrdefs.IsNotFound(err) {
 			continue // removed meanwhile
 		}
 		if err != nil {
@@ -71,7 +65,7 @@ func (p previousApp) newContainers(ctx context.Context, docker client.APIClient,
 }
 
 // health is the healthcheck status of a container that is up. Docker marks every stopped one 'unhealthy'.
-func health(state *dockerTypes.ContainerState) string {
+func health(state *container.State) container.HealthStatus {
 	if state.Health == nil || !state.Running || state.Restarting {
 		return ""
 	}
@@ -79,12 +73,12 @@ func health(state *dockerTypes.ContainerState) string {
 }
 
 // failure judges one container. final: the window is over, so restarts count too.
-func failure(c dockerTypes.ContainerJSON, final bool) bool {
+func failure(c container.InspectResponse, final bool) bool {
 	state := c.State
 	switch {
 	case (state.Status == "exited" || state.Status == "dead") && state.ExitCode != 0:
 		return true
-	case health(state) == dockerTypes.Unhealthy:
+	case health(state) == container.Unhealthy:
 		return true
 	case !final:
 		return false
@@ -96,7 +90,7 @@ func failure(c dockerTypes.ContainerJSON, final bool) bool {
 	}
 }
 
-func startedAt(state *dockerTypes.ContainerState) (time.Time, bool) {
+func startedAt(state *container.State) (time.Time, bool) {
 	t, err := time.Parse(time.RFC3339Nano, state.StartedAt)
 	return t, err == nil && !t.IsZero()
 }
@@ -115,7 +109,7 @@ func (p previousApp) watch(ctx context.Context, docker client.APIClient, project
 			if c.State.Restarting || c.State.Status == "exited" {
 				exitCodes[c.ID] = c.State.ExitCode
 			}
-			pending = pending || (c.RestartCount == 0 && health(c.State) == dockerTypes.Starting)
+			pending = pending || (c.RestartCount == 0 && health(c.State) == container.Starting)
 		}
 		final := elapsed >= watchWindow && (!pending || elapsed >= watchStartingMax)
 
@@ -189,13 +183,13 @@ func shortID(id string) string {
 	return id
 }
 
-func describeFailure(ctx context.Context, docker client.APIClient, service string, c dockerTypes.ContainerJSON, exitCodes map[string]int) *appFailure {
+func describeFailure(ctx context.Context, docker client.APIClient, service string, c container.InspectResponse, exitCodes map[string]int) *appFailure {
 	var what []string
 	code, seen := exitCodes[c.ID]
 	switch {
 	case c.State.Status == "exited" || c.State.Status == "dead" || c.State.Restarting:
 		what = append(what, fmt.Sprintf("exit code %d", c.State.ExitCode))
-	case health(c.State) == dockerTypes.Unhealthy:
+	case health(c.State) == container.Unhealthy:
 		what = append(what, "unhealthy")
 	case seen:
 		what = append(what, fmt.Sprintf("exit code %d", code))
@@ -211,11 +205,11 @@ func describeFailure(ctx context.Context, docker client.APIClient, service strin
 	return &appFailure{service: service, image: c.Image, detail: detail}
 }
 
-func logTail(ctx context.Context, docker client.APIClient, c dockerTypes.ContainerJSON) string {
+func logTail(ctx context.Context, docker client.APIClient, c container.InspectResponse) string {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	body, err := docker.ContainerLogs(ctx, c.ID, dockerTypes.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Tail: "3"})
+	body, err := docker.ContainerLogs(ctx, c.ID, client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true, Tail: "3"})
 	if err != nil {
 		return ""
 	}

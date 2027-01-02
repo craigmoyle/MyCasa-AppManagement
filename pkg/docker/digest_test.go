@@ -6,8 +6,7 @@ import (
 	"testing"
 
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/docker"
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/client"
 	"go.uber.org/goleak"
 	"gotest.tools/v3/assert"
 )
@@ -19,7 +18,7 @@ func TestCompareDigest(t *testing.T) {
 		t.Skip("Docker daemon is not running")
 	}
 
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	cli, err := client.New(client.FromEnv)
 	assert.NilError(t, err)
 	defer cli.Close()
 
@@ -27,7 +26,7 @@ func TestCompareDigest(t *testing.T) {
 
 	imageName := "alpine:latest"
 
-	out, err := cli.ImagePull(ctx, imageName, types.ImagePullOptions{})
+	out, err := cli.ImagePull(ctx, imageName, client.ImagePullOptions{})
 	assert.NilError(t, err)
 	defer out.Close()
 
@@ -36,7 +35,7 @@ func TestCompareDigest(t *testing.T) {
 
 	t.Log(string(str))
 
-	imageInfo, _, err := cli.ImageInspectWithRaw(ctx, imageName)
+	imageInfo, err := cli.ImageInspect(ctx, imageName)
 	assert.NilError(t, err)
 
 	match, err := docker.CompareDigest(imageName, imageInfo.RepoDigests)

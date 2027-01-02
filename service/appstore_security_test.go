@@ -29,7 +29,10 @@ func TestBuildCatalogDoesNotReadOtherFiles(t *testing.T) {
 	apps := map[string]string{
 		"envfile": "services:\n  envfile:\n    image: r/a:1\n    env_file: " + env + "\n",
 		"extends": "services:\n  extends:\n    image: r/a:1\n    extends:\n      file: " + other + "\n      service: base\n",
-		"include": "include:\n  - " + other + "\nservices:\n  include:\n    image: r/a:1\n",
+		// new in compose-go v2
+		"labelfile": "services:\n  labelfile:\n    image: r/a:1\n    label_file: " + env + "\n",
+		"hookfile":  "services:\n  hookfile:\n    image: r/a:1\n    pre_start:\n      - command: x\n        env_file: " + env + "\n        label_file: " + env + "\n",
+		"include":   "include:\n  - " + other + "\nservices:\n  include:\n    image: r/a:1\n",
 		// extra documents and merge keys are loaded too
 		"sneaky": "x-a: &a\n  env_file: " + env + "\nservices:\n  sneaky:\n    <<: *a\n    image: r/a:1\n---\ninclude:\n  - " + other + "\n",
 	}
@@ -54,7 +57,7 @@ func TestBuildCatalogDoesNotReadOtherFiles(t *testing.T) {
 			assert.Assert(t, !strings.Contains(out, "leaked-value") && !strings.Contains(out, "STOLEN"), "%s:\n%s", name, out)
 		}
 		for _, s := range app.Services {
-			assert.Assert(t, s.EnvFile == nil && s.Extends == nil, name)
+			assert.Assert(t, s.EnvFiles == nil && s.LabelFiles == nil && s.Extends == nil, name)
 		}
 	}
 }

@@ -19,15 +19,10 @@ import (
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/config"
 	"github.com/IceWhaleTech/CasaOS-Common/external"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
-	jsoniter "github.com/json-iterator/go"
 	"go.uber.org/zap"
 )
 
-var (
-	MyService Services
-
-	json = jsoniter.ConfigCompatibleWithStandardLibrary
-)
+var MyService Services
 
 type Services interface {
 	AppStoreManagement() *AppStoreManagement

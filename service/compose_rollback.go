@@ -6,10 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/docker/compose/v2/pkg/api"
-	dockerTypes "github.com/docker/docker/api/types"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/client"
+	"github.com/docker/compose/v5/pkg/api"
+	"github.com/moby/moby/client"
 )
 
 // previousApp is what an app ran before a change, so that a failed change can be undone.
@@ -22,23 +20,26 @@ type previousApp struct {
 
 type previousImage struct{ name, id string }
 
+// projectContainers selects every container of the project, one-off runs left out.
+func projectContainers(project string) client.ContainerListOptions {
+	return client.ContainerListOptions{
+		All:     true,
+		Filters: make(client.Filters).Add("label", api.ProjectLabel+"="+project, api.OneoffLabel+"=False"),
+	}
+}
+
 // recordPrevious must run BEFORE any pull: a pull moves the image name to the new image.
 func recordPrevious(ctx context.Context, docker client.APIClient, project string) (previousApp, error) {
 	previous := previousApp{images: map[string]string{}, services: map[string]previousImage{}, ids: map[string]bool{}}
 
-	containers, err := docker.ContainerList(ctx, dockerTypes.ContainerListOptions{
-		All: true,
-		Filters: filters.NewArgs(
-			filters.Arg("label", api.ProjectLabel+"="+project),
-			filters.Arg("label", api.OneoffLabel+"=False"),
-		),
-	})
+	containers, err := docker.ContainerList(ctx, projectContainers(project))
 	if err != nil {
 		return previous, fmt.Errorf("could not record the running version, nothing was changed: %w", err)
 	}
 
-	for _, c := range containers {
-		info, err := docker.ContainerInspect(ctx, c.ID)
+	for _, c := range containers.Items {
+		result, err := docker.ContainerInspect(ctx, c.ID, client.ContainerInspectOptions{})
+		info := result.Container
 		if err != nil {
 			return previous, fmt.Errorf("could not record the running version, nothing was changed: %w", err)
 		}
@@ -59,10 +60,10 @@ func (p previousApp) restoreImages(ctx context.Context, docker client.APIClient)
 		if strings.HasPrefix(name, "sha256:") || strings.Contains(name, "@") {
 			continue
 		}
-		if current, _, err := docker.ImageInspectWithRaw(ctx, name); err == nil && current.ID == id {
+		if current, err := docker.ImageInspect(ctx, name); err == nil && current.ID == id {
 			continue
 		}
-		if err := docker.ImageTag(ctx, id, name); err != nil {
+		if _, err := docker.ImageTag(ctx, client.ImageTagOptions{Source: id, Target: name}); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", name, err))
 		}
 	}
@@ -71,7 +72,7 @@ func (p previousApp) restoreImages(ctx context.Context, docker client.APIClient)
 
 // restore brings the previous containers back after cause, with old (the project as it was) and the same create options
 // as the failed up. The returned error is cause plus what really happened to the app.
-func (p previousApp) restore(ctx context.Context, service api.Service, docker client.APIClient, old *ComposeApp, create api.CreateOptions, cause error) error {
+func (p previousApp) restore(ctx context.Context, service api.Compose, docker client.APIClient, old *ComposeApp, create api.CreateOptions, cause error) error {
 	if len(p.images) == 0 {
 		return fmt.Errorf("%w. The app did not start and there was no previous container to restore", cause)
 	}

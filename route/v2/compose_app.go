@@ -12,7 +12,6 @@ import (
 	"github.com/IceWhaleTech/CasaOS-AppManagement/service"
 	"github.com/IceWhaleTech/CasaOS-Common/utils"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
-	"github.com/compose-spec/compose-go/types"
 	"github.com/labstack/echo/v4"
 	"github.com/samber/lo"
 	"go.uber.org/zap"
@@ -100,7 +99,7 @@ func (a *AppManagement) MyComposeApp(ctx echo.Context, id codegen.ComposeAppID) 
 		Message: &message,
 		Data: &codegen.ComposeAppWithStoreInfo{
 			StoreInfo: storeInfo,
-			Compose:   (*types.Project)(composeApp),
+			Compose:   (*codegen.ComposeApp)(composeApp),
 			Status:    &status,
 
 			// see above comment
@@ -734,7 +733,7 @@ func composeAppsWithStoreInfo(ctx context.Context, opts composeAppsWithStoreInfo
 		// In order words, the status of the compose app is determined by the status of the first main container. Silly...
 		//
 		// TODO: This needs a re-design in future.
-		composeAppWithStoreInfo.Status = &mainContainers[0].State
+		composeAppWithStoreInfo.Status = utils.Ptr(string(mainContainers[0].State))
 
 		return composeAppWithStoreInfo
 	}), nil

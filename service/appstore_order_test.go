@@ -39,11 +39,11 @@ func TestComposeAppFirstStoreWins(t *testing.T) {
 		for i := 0; i < 50; i++ {
 			app, err := m.ComposeApp("plex")
 			assert.NilError(t, err)
-			assert.Equal(t, app.Services[0].Image, want)
+			assert.Equal(t, app.Services["plex"].Image, want)
 
 			catalog, err := m.Catalog()
 			assert.NilError(t, err)
-			assert.Equal(t, catalog["plex"].Services[0].Image, want)
+			assert.Equal(t, catalog["plex"].Services["plex"].Image, want)
 		}
 	}
 }

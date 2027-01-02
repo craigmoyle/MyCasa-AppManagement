@@ -10,9 +10,9 @@ import (
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/config"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/imageupdate"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
-	"github.com/docker/compose/v2/pkg/api"
-	"github.com/docker/docker/api/types"
-	"github.com/docker/docker/client"
+	"github.com/docker/compose/v5/pkg/api"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 	"go.uber.org/zap"
 )
 
@@ -52,19 +52,19 @@ func dockerInventory(ctx context.Context) ([]imageupdate.AppInput, error) {
 		return nil, err
 	}
 
-	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation(), client.WithTimeout(30*time.Second))
+	cli, err := client.New(client.FromEnv, client.WithTimeout(30*time.Second))
 	if err != nil {
 		return nil, err
 	}
 	defer cli.Close()
 
-	containers, err := cli.ContainerList(ctx, types.ContainerListOptions{All: true})
+	containers, err := cli.ContainerList(ctx, client.ContainerListOptions{All: true})
 	if err != nil {
 		return nil, err
 	}
 
 	repoDigests := func(ref string) ([]string, string) {
-		info, _, err := cli.ImageInspectWithRaw(ctx, ref)
+		info, err := cli.ImageInspect(ctx, ref)
 		if err != nil {
 			return nil, "image not present locally"
 		}
@@ -82,18 +82,19 @@ func dockerInventory(ctx context.Context) ([]imageupdate.AppInput, error) {
 			in.Title = composeTitle(xc, name)
 		}
 
-		for _, svc := range app.Services {
+		for _, serviceName := range app.serviceNames() {
+			svc := app.Services[serviceName]
 			if svc.Image == "" {
 				continue
 			}
 
-			var best *types.Container
-			for i, c := range containers {
+			var best *container.Summary
+			for i, c := range containers.Items {
 				if c.Labels[api.ProjectLabel] != name || c.Labels[api.ServiceLabel] != svc.Name {
 					continue
 				}
 				if best == nil || (c.State == "running" && best.State != "running") {
-					best = &containers[i]
+					best = &containers.Items[i]
 				}
 			}
 
@@ -117,13 +118,14 @@ func dockerInventory(ctx context.Context) ([]imageupdate.AppInput, error) {
 		}
 	}
 
-	for _, c := range containers {
+	for _, c := range containers.Items {
 		if c.Labels[api.ProjectLabel] != "" || len(c.Names) == 0 {
 			continue
 		}
 
 		name := strings.TrimPrefix(c.Names[0], "/")
-		info, err := cli.ContainerInspect(ctx, c.ID)
+		result, err := cli.ContainerInspect(ctx, c.ID, client.ContainerInspectOptions{})
+		info := result.Container
 		if err != nil || info.Config == nil || info.Config.Image == "" {
 			continue
 		}

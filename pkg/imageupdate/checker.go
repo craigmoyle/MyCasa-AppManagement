@@ -6,10 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/distribution/reference"
 	"strings"
 	"time"
-
-	"github.com/docker/distribution/reference"
 )
 
 const (
