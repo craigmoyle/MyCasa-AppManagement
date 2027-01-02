@@ -6,7 +6,8 @@ import (
 )
 
 // TightenPermissions brings an existing box to the modes new installs get: the apps directory and each app
-// folder 0755 (they were 0777), the global env file with its API keys 0600.
+// folder 0755 (they were 0777), the global env file with its API keys and the config file with its webhook
+// secret 0600.
 func TightenPermissions() {
 	entries, err := os.ReadDir(AppInfo.AppsPath)
 	if err == nil {
@@ -18,4 +19,5 @@ func TightenPermissions() {
 		}
 	}
 	_ = os.Chmod(AppManagementGlobalEnvFilePath, 0o600)
+	_ = os.Chmod(ConfigFilePath, 0o600)
 }

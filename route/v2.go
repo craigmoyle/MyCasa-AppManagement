@@ -76,7 +76,8 @@ func InitV2Router() http.Handler {
 		ErrorHandler: func(c echo.Context, err error) error { return echo.ErrUnauthorized },
 		ParseTokenFunc: func(c echo.Context, token string) (interface{}, error) {
 			valid, claims, err := jwt.Validate(token, func() (*ecdsa.PublicKey, error) { return external.GetPublicKey(config.CommonInfo.RuntimePath) })
-			if err != nil || !valid {
+			// refresh tokens are signed with the same key: only the access issuer is accepted
+			if err != nil || !valid || claims.Issuer != "casaos" {
 				return nil, echo.ErrUnauthorized
 			}
 

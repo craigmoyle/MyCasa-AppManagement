@@ -954,7 +954,7 @@ func removeRuntime(a *ComposeApp) {
 	}
 }
 
-func NewComposeAppFromYAML(yaml []byte, skipInterpolation, skipValidation bool) (*ComposeApp, error) {
+func NewComposeAppFromYAML(yaml []byte, skipInterpolation, skipValidation bool, options ...func(*loader.Options)) (*ComposeApp, error) {
 	tmpWorkingDir, err := os.MkdirTemp("", "casaos-compose-app-*")
 	if err != nil {
 		return nil, err
@@ -978,7 +978,7 @@ func NewComposeAppFromYAML(yaml []byte, skipInterpolation, skipValidation bool) 
 			// wrong assumption that the working dir is the same as the dir where this program is launched.
 			WorkingDir: tmpWorkingDir,
 		},
-		func(o *loader.Options) {
+		append([]func(*loader.Options){func(o *loader.Options) {
 			o.SkipInterpolation = skipInterpolation
 			o.SkipValidation = skipValidation
 
@@ -1015,7 +1015,7 @@ func NewComposeAppFromYAML(yaml []byte, skipInterpolation, skipValidation bool) 
 			projectName := random.Name(nil)
 			logger.Info("compose app name is given", zap.String("name", projectName))
 			o.SetProjectName(projectName, false)
-		},
+		}}, options...)...,
 	)
 	if err != nil {
 		return nil, err

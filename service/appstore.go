@@ -17,6 +17,7 @@ import (
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/utils/downloadHelper"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/file"
 	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
+	"github.com/compose-spec/compose-go/loader"
 	"github.com/samber/lo"
 	"go.uber.org/zap"
 )
@@ -352,12 +353,8 @@ func LoadRecommend(storeRoot string) []string {
 			return ""
 		}
 
-		storeAppID, ok := recommendItem["appid"]
-		if !ok {
-			return ""
-		}
-
-		return storeAppID.(string)
+		storeAppID, _ := recommendItem["appid"].(string)
+		return storeAppID
 	})
 
 	return result
@@ -390,10 +387,16 @@ func BuildCatalog(storeRoot string) (map[string]*ComposeApp, error) {
 			return nil
 		}
 
-		composeApp, err := NewComposeAppFromYAML(composeYAML, true, false)
+		composeApp, err := NewComposeAppFromYAML(composeYAML, true, false, skipFileReferences)
 		if err != nil {
 			logger.Info("failed to parse compose app - contact the contributor of this app to fix it", zap.Error(err), zap.String("composeFile", composeFile))
 			return fs.SkipDir // skip invalid compose app
+		}
+
+		// not read above; dropped so that installing the app does not read them either
+		for i := range composeApp.Services {
+			composeApp.Services[i].EnvFile = nil
+			composeApp.Services[i].Extends = nil
 		}
 
 		catalog[composeApp.Name] = composeApp
@@ -404,6 +407,13 @@ func BuildCatalog(storeRoot string) (map[string]*ComposeApp, error) {
 	}
 
 	return catalog, nil
+}
+
+// store YAML is third-party input read as root: env_file, extends and include must not open files on this host
+func skipFileReferences(o *loader.Options) {
+	o.SkipResolveEnvironment = true
+	o.SkipExtends = true
+	o.SkipInclude = true
 }
 
 func StoreRoot(workdir string) (string, error) {
