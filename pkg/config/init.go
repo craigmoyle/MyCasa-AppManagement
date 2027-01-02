@@ -136,11 +136,15 @@ func InitGlobal(config string) {
 func SaveGlobal() error {
 	// file content like this:
 	// OPENAI_API_KEY=123456
-	file, err := os.Create(AppManagementGlobalEnvFilePath)
+	file, err := os.OpenFile(AppManagementGlobalEnvFilePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
+	// an existing file keeps its mode, and this one holds API keys
+	if err := file.Chmod(0o600); err != nil {
+		return err
+	}
 
 	writer := bufio.NewWriter(file)
 

@@ -28,7 +28,14 @@ type ComposeService struct {
 func (s *ComposeService) PrepareWorkingDirectory(name string) (string, error) {
 	workingDirectory := filepath.Join(config.AppInfo.AppsPath, name)
 
-	if err := file.IsNotExistMkDir(workingDirectory); err != nil {
+	// not IsNotExistMkDir, which leaves the folder 0777
+	err := os.MkdirAll(workingDirectory, 0o755)
+	for _, dir := range []string{config.AppInfo.AppsPath, workingDirectory} {
+		if err == nil {
+			err = os.Chmod(dir, 0o755)
+		}
+	}
+	if err != nil {
 		logger.Error("failed to create working dir", zap.Error(err), zap.String("path", workingDirectory))
 		return "", err
 	}
