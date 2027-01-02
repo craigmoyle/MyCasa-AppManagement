@@ -12,7 +12,6 @@ import (
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/config"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/utils/file"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/service"
-	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
 	"github.com/samber/lo"
 	"go.uber.org/goleak"
 	"gotest.tools/v3/assert"
@@ -20,8 +19,6 @@ import (
 
 func TestGetComposeApp(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction(topFunc1), goleak.IgnoreTopFunction(pollFunc1), goleak.IgnoreTopFunction(httpFunc1)) // https://github.com/census-instrumentation/opencensus-go/issues/1191
-	logger.LogInitConsoleOnly()
-
 	appStorePath, err := os.MkdirTemp("", "appstore")
 	assert.NilError(t, err)
 
@@ -45,8 +42,6 @@ func TestGetComposeApp(t *testing.T) {
 
 func TestGetApp(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction(topFunc1), goleak.IgnoreTopFunction(pollFunc1), goleak.IgnoreTopFunction(httpFunc1)) // https://github.com/census-instrumentation/opencensus-go/issues/1191
-
-	logger.LogInitConsoleOnly()
 
 	appStorePath, err := os.MkdirTemp("", "appstore")
 	assert.NilError(t, err)
@@ -74,8 +69,6 @@ func TestGetApp(t *testing.T) {
 
 // Note: the test need root permission
 func TestSkipUpdateCatalog(t *testing.T) {
-	logger.LogInitConsoleOnly()
-
 	appStoreURL := []string{
 		"https://casaos.app/store/main.zip",
 		"https://casaos.oss-cn-shanghai.aliyuncs.com/store/main.zip",
@@ -163,8 +156,6 @@ func TestStoreRoot(t *testing.T) {
 func TestLoadCategoryList(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction(topFunc1), goleak.IgnoreTopFunction(pollFunc1), goleak.IgnoreTopFunction(httpFunc1)) // https://github.com/census-instrumentation/opencensus-go/issues/1191
 
-	logger.LogInitConsoleOnly()
-
 	storeRoot := t.TempDir()
 
 	categoryListFilePath := filepath.Join(storeRoot, common.CategoryListFileName)
@@ -194,8 +185,6 @@ func TestLoadCategoryList(t *testing.T) {
 
 func TestLoadRecommend(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction(topFunc1), goleak.IgnoreTopFunction(pollFunc1), goleak.IgnoreTopFunction(httpFunc1)) // https://github.com/census-instrumentation/opencensus-go/issues/1191
-
-	logger.LogInitConsoleOnly()
 
 	storeRoot := t.TempDir()
 

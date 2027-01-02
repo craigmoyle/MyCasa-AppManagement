@@ -4,8 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
 	"github.com/compose-spec/compose-go/v2/types"
 	"gopkg.in/yaml.v3"
 	"gotest.tools/v3/assert"
@@ -13,7 +11,6 @@ import (
 
 func loadFile(t *testing.T, content string) *ComposeApp {
 	t.Helper()
-	logger.LogInitConsoleOnly()
 	file := filepath.Join(t.TempDir(), "docker-compose.yml")
 	assert.NilError(t, os.WriteFile(file, []byte(content), 0o600))
 	app, err := LoadComposeAppFromConfigFile("t", file)
@@ -77,7 +74,6 @@ func TestConflictingLimitsStillLoadAndDeployWins(t *testing.T) {
 
 // Store and hand-written files can name a device with a variable; reading them without interpolation must not lose it.
 func TestVariableDevicesSurviveWithoutInterpolation(t *testing.T) {
-	logger.LogInitConsoleOnly()
 	devices := []string{"${GPU_DEVICE:-/dev/dri}:/dev/dri", "/dev/null:/dev/null"}
 	app, err := NewComposeAppFromYAML([]byte("name: t\nservices:\n  t:\n    image: busybox\n    devices:\n      - ${GPU_DEVICE:-/dev/dri}:/dev/dri\n      - /dev/null\n"), true, false, skipFileReferences)
 	assert.NilError(t, err)

@@ -4,14 +4,11 @@ import (
 	"testing"
 
 	"github.com/IceWhaleTech/CasaOS-AppManagement/service"
-	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
 	"gotest.tools/v3/assert"
 )
 
 // Install: the request is a compose file (`$$` is a literal `$`); what lands on disk must load back to the same values.
 func TestInstallKeepsDollarValues(t *testing.T) {
-	logger.LogInitConsoleOnly()
-
 	request := []byte(`name: rt
 services:
   rt:

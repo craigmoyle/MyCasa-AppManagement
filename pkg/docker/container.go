@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 
 	"github.com/IceWhaleTech/CasaOS-Common/utils"
@@ -60,8 +61,13 @@ func CloneContainer(ctx context.Context, id string, newName string) (string, err
 	if err != nil {
 		return "", err
 	}
-	networkConfig := &network.NetworkingConfig{EndpointsConfig: endpoints}
-	simpleNetworkConfig := simpleNetworkConfig(networkConfig)
+	// one network goes in with the container, so that all its settings (a user-set MAC address included) apply on
+	// every engine: before 29.3, connecting a network afterwards ignores the address
+	first := primaryNetwork(containerInfo, endpoints)
+	atCreate := map[string]*network.EndpointSettings{}
+	if first != "" {
+		atCreate[first] = endpoints[first]
+	}
 
 	cli, err := client.New(client.FromEnv)
 	if err != nil {
@@ -72,7 +78,7 @@ func CloneContainer(ctx context.Context, id string, newName string) (string, err
 	newContainer, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Config:           config,
 		HostConfig:       hostConfig,
-		NetworkingConfig: simpleNetworkConfig,
+		NetworkingConfig: &network.NetworkingConfig{EndpointsConfig: atCreate},
 		Name:             newName,
 	})
 	if err != nil {
@@ -80,14 +86,11 @@ func CloneContainer(ctx context.Context, id string, newName string) (string, err
 	}
 
 	if !(hostConfig.NetworkMode.IsHost()) {
-		for k := range simpleNetworkConfig.EndpointsConfig {
-			if _, err := cli.NetworkDisconnect(ctx, k, client.NetworkDisconnectOptions{Container: newContainer.ID, Force: true}); err != nil {
-				return newContainer.ID, err
+		for name, endpoint := range endpoints {
+			if name == first {
+				continue
 			}
-		}
-
-		for k, v := range networkConfig.EndpointsConfig {
-			if _, err := cli.NetworkConnect(ctx, k, client.NetworkConnectOptions{Container: newContainer.ID, EndpointConfig: v}); err != nil {
+			if _, err := cli.NetworkConnect(ctx, name, client.NetworkConnectOptions{Container: newContainer.ID, EndpointConfig: endpoint}); err != nil {
 				return newContainer.ID, err
 			}
 		}
@@ -198,10 +201,7 @@ func cloneEndpoints(ctx context.Context, id string, containerInfo *container.Ins
 		return nil, err
 	}
 
-	primary := string(containerInfo.HostConfig.NetworkMode)
-	if primary == "default" {
-		primary = "bridge"
-	}
+	primary := primaryNetwork(containerInfo, containerInfo.NetworkSettings.Networks)
 
 	endpoints := map[string]*network.EndpointSettings{}
 	for name, endpoint := range containerInfo.NetworkSettings.Networks {
@@ -217,6 +217,26 @@ func cloneEndpoints(ctx context.Context, id string, containerInfo *container.Ins
 		endpoints[name] = &clone
 	}
 	return endpoints, nil
+}
+
+// primaryNetwork is the network the container was created on: its network mode, or failing that the first by name.
+func primaryNetwork(containerInfo *container.InspectResponse, endpoints map[string]*network.EndpointSettings) string {
+	mode := string(containerInfo.HostConfig.NetworkMode)
+	if mode == "default" {
+		mode = "bridge"
+	}
+	if _, ok := endpoints[mode]; ok {
+		return mode
+	}
+	names := make([]string, 0, len(endpoints))
+	for name := range endpoints {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	if len(names) == 0 {
+		return ""
+	}
+	return names[0]
 }
 
 func runtimeConfig(containerInfo *container.InspectResponse, imageInfo *image.InspectResponse) *container.Config {
@@ -284,16 +304,4 @@ func hostConfig(containerInfo *container.InspectResponse) *container.HostConfig 
 	}
 
 	return hostConfig
-}
-
-// simpleNetworkConfig is a networkConfig with only 1 network.
-// see: https://github.com/docker/docker/issues/29265
-func simpleNetworkConfig(networkConfig *network.NetworkingConfig) *network.NetworkingConfig {
-	oneEndpoint := make(map[string]*network.EndpointSettings)
-	for k, v := range networkConfig.EndpointsConfig {
-		oneEndpoint[k] = v
-		// we only need 1
-		break
-	}
-	return &network.NetworkingConfig{EndpointsConfig: oneEndpoint}
 }

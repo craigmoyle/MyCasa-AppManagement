@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/IceWhaleTech/CasaOS-AppManagement/service"
-	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
 	"gotest.tools/v3/assert"
 )
 
@@ -74,8 +73,6 @@ func settingsSave(t *testing.T, app *service.ComposeApp) []byte {
 }
 
 func TestSettingsRoundTripKeepsValues(t *testing.T) {
-	logger.LogInitConsoleOnly()
-
 	first, _ := load(t, []byte(settingsCompose))
 	want := effective(first)
 	assert.Equal(t, *first.Services["rt"].Environment["DOLLAR"], "$VALUE")
@@ -90,7 +87,6 @@ func TestSettingsRoundTripKeepsValues(t *testing.T) {
 
 // yaml.v3 leaves big hex numbers unquoted; the browser would read them as numbers and lose digits
 func TestSettingsYAMLQuotesNumberLikeStrings(t *testing.T) {
-	logger.LogInitConsoleOnly()
 	app, _ := load(t, []byte(settingsCompose))
 	got, err := service.GenerateYAMLFromComposeApp(*app)
 	assert.NilError(t, err)
@@ -99,7 +95,6 @@ func TestSettingsYAMLQuotesNumberLikeStrings(t *testing.T) {
 
 // A value typed in the form with a single `$` is literal; a CasaOS variable in a path still interpolates.
 func TestSettingsLoneDollarAndStoreVariables(t *testing.T) {
-	logger.LogInitConsoleOnly()
 	sent, err := service.NewComposeAppFromYAML([]byte(`name: rt
 services:
   rt:
@@ -126,7 +121,6 @@ services:
 
 // Store-style files keep interpolating $PUID/$PGID/$TZ/$AppID.
 func TestStoreVariablesStillInterpolate(t *testing.T) {
-	logger.LogInitConsoleOnly()
 	app, _ := load(t, []byte(`name: rt
 services:
   rt:

@@ -6,15 +6,12 @@ import (
 
 	"github.com/IceWhaleTech/CasaOS-AppManagement/common"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/service"
-	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
 	"go.uber.org/goleak"
 	"gotest.tools/v3/assert"
 )
 
 func TestUpdateEventPropertiesFromStoreInfo(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction(topFunc1), goleak.IgnoreTopFunction(pollFunc1), goleak.IgnoreTopFunction(httpFunc1)) // https://github.com/census-instrumentation/opencensus-go/issues/1191
-
-	logger.LogInitConsoleOnly()
 
 	// mock store compose app
 	storeComposeApp, err := service.NewComposeAppFromYAML([]byte(common.SampleComposeAppYAML), true, false)
@@ -49,8 +46,6 @@ func TestUpdateEventPropertiesFromStoreInfo(t *testing.T) {
 func TestNameAndTitle(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction(topFunc1), goleak.IgnoreTopFunction(pollFunc1), goleak.IgnoreTopFunction(httpFunc1)) // https://github.com/census-instrumentation/opencensus-go/issues/1191
 
-	logger.LogInitConsoleOnly()
-
 	// mock store compose app
 	storeComposeApp, err := service.NewComposeAppFromYAML([]byte(common.SampleVanillaComposeAppYAML), true, false)
 	assert.NilError(t, err)
@@ -65,8 +60,6 @@ func TestNameAndTitle(t *testing.T) {
 }
 
 func TestUncontrolledApp(t *testing.T) {
-	logger.LogInitConsoleOnly()
-
 	app, err := service.NewComposeAppFromYAML([]byte(common.SampleComposeAppYAML), true, false)
 	assert.NilError(t, err)
 

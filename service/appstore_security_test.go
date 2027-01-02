@@ -7,15 +7,12 @@ import (
 	"testing"
 
 	"github.com/IceWhaleTech/CasaOS-AppManagement/common"
-	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
 	"gopkg.in/yaml.v3"
 	"gotest.tools/v3/assert"
 )
 
 // The catalog is built as root from files a store server controls: its YAML must not read other files on the host.
 func TestBuildCatalogDoesNotReadOtherFiles(t *testing.T) {
-	logger.LogInitConsoleOnly()
-
 	dir := t.TempDir()
 	write := func(path, content string) string {
 		path = filepath.Join(dir, path)
@@ -63,8 +60,6 @@ func TestBuildCatalogDoesNotReadOtherFiles(t *testing.T) {
 }
 
 func TestLoadRecommendBadAppID(t *testing.T) {
-	logger.LogInitConsoleOnly()
-
 	dir := t.TempDir()
 	assert.NilError(t, os.WriteFile(filepath.Join(dir, common.RecommendListFileName), []byte(`[{"appid":1},{"appid":null},{"appid":{}},"x",{"appid":"ok"}]`), 0o600))
 

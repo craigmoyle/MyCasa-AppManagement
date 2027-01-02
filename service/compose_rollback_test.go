@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/config"
-	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
 	"github.com/compose-spec/compose-go/v2/types"
 	"github.com/docker/compose/v5/pkg/api"
 	"github.com/moby/moby/api/types/container"
@@ -110,7 +109,6 @@ func (f *fakeHost) create(p *types.Project) error {
 
 // use installs the fake; the pull moves r/app:latest to "new".
 func (f *fakeHost) use(t *testing.T) {
-	logger.LogInitConsoleOnly()
 	a, p, e := newAPIService, pullImage, imageExists
 	t.Cleanup(func() { newAPIService, pullImage, imageExists = a, p, e })
 	newAPIService = func() (api.Compose, client.APIClient, error) { return fakeService{f: f}, f, nil }

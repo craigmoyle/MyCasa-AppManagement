@@ -12,7 +12,6 @@ import (
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/docker"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/utils/file"
 	"github.com/IceWhaleTech/CasaOS-AppManagement/service"
-	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
 	"github.com/compose-spec/compose-go/v2/types"
 	"go.uber.org/goleak"
 	"golang.org/x/net/context"
@@ -22,8 +21,6 @@ import (
 
 func TestAppStoreList(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction(topFunc1), goleak.IgnoreTopFunction(pollFunc1), goleak.IgnoreTopFunction(httpFunc1)) // https://github.com/census-instrumentation/opencensus-go/issues/1191
-
-	logger.LogInitConsoleOnly()
 
 	file, err := os.CreateTemp("", "app-management.conf")
 	assert.NilError(t, err)
@@ -83,8 +80,6 @@ func TestAppStoreList(t *testing.T) {
 
 func TestIsUpgradable(t *testing.T) {
 	defer goleak.VerifyNone(t, goleak.IgnoreTopFunction(topFunc1), goleak.IgnoreTopFunction(pollFunc1), goleak.IgnoreTopFunction(httpFunc1)) // https://github.com/census-instrumentation/opencensus-go/issues/1191
-
-	logger.LogInitConsoleOnly()
 
 	appStoreManagement := service.NewAppStoreManagement()
 

@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
 	"github.com/compose-spec/compose-go/v2/types"
 	"github.com/docker/compose/v5/pkg/api"
 	"github.com/moby/moby/client"
@@ -35,8 +33,6 @@ func applyYAML(tag string) []byte {
 }
 
 func TestPullAndApply(t *testing.T) {
-	logger.LogInitConsoleOnly()
-
 	pullFails := func(context.Context, string, func(io.ReadCloser)) error { return errors.New("registry unreachable") }
 	// the daemon reports many failures (rate limit, network) inside the progress stream
 	streamFails := func(_ context.Context, _ string, out func(io.ReadCloser)) error {

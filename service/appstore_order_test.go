@@ -4,14 +4,11 @@ import (
 	"testing"
 
 	"github.com/IceWhaleTech/CasaOS-AppManagement/pkg/config"
-	"github.com/IceWhaleTech/CasaOS-Common/utils/logger"
 	"gotest.tools/v3/assert"
 )
 
 // The same app in two stores must always resolve to the first store of the config (it used to be a random one per call).
 func TestComposeAppFirstStoreWins(t *testing.T) {
-	logger.LogInitConsoleOnly()
-
 	urls := []string{"https://a.example/store.zip", "https://b.example/store.zip"}
 
 	defer func(old []string) { config.ServerInfo.AppStoreList = old }(config.ServerInfo.AppStoreList)
