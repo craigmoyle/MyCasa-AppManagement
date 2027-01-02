@@ -12,6 +12,10 @@ Dependency update: gorilla/websocket 1.5.3 (GHSA-w67g-5rqw-f597). Unused upstrea
 
 # v1.3.10: an app's events are published in order
 
+## v1.3.17
+
+Security fixes.
+
 ## v1.3.16
 
 Private data folders, stronger password storage, account-only shares and UI fixes.
